@@ -378,11 +378,17 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                 )
                 if (globalQuery.trim().length >= 2) {
                     Text(
-                        "Текст и аудио из OPDS-каталога. Аудиоверсия доступна для скачивания, если Флибуста передаёт ссылку на аудиофайл.",
+                        "Поиск по каталогу Флибусты. Аудиофайлы отображаются, если они доступны через OPDS.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
+                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AssistChip(
+                            onClick = { onOpenBrowser("https://flibusta.su/top/audio/") },
+                            label = { Text("Аудиокниги на сайте Флибусты") },
+                        )
+                    }
                     if (globalSearching) {
                         LinearSearchProgress()
                     }
