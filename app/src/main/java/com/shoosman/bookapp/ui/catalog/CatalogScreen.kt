@@ -521,15 +521,14 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Адрес каталога OPDS. Для Флибусты достаточно адреса зеркала, например flibusta.site.",
+                        "Укажите только OPDS-зеркало Флибусты. Аудио на flibusta.su открывается отдельно как сайт.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Название") })
+                    Text("Источник: Флибуста", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text("Адрес") })
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val chips = if (editing?.isFlibustaLike == true) {
-                            listOf("flibusta.is", "flibusta.site", "flibusta.club").map { OpdsCatalog(editing.name, "https://$it/opds") }
-                        } else Opds.presets
+                        val chips = listOf("flibusta.is", "flibusta.site", "flibusta.club")
+                            .map { OpdsCatalog("Флибуста", "https://$it/opds") }
                         chips.forEach { c ->
                             AssistChip(onClick = { name = c.name; url = c.url }, label = { Text(c.host.ifBlank { c.name }) })
                         }
@@ -538,14 +537,16 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             },
             confirmButton = {
                 TextButton(
-                    enabled = url.isNotBlank(),
+                    enabled = runCatching {
+                        val normalized = Opds.normalizeUrl(url)
+                        val parsed = java.net.URL(normalized)
+                        parsed.host.contains("flibusta", ignoreCase = true) &&
+                            parsed.path.startsWith("/opds")
+                    }.getOrDefault(false),
                     onClick = {
-                        val c = OpdsCatalog(name.ifBlank { runCatching { java.net.URL(Opds.normalizeUrl(url)).host }.getOrDefault("Каталог") }, Opds.normalizeUrl(url))
-                        val list = catalogs.toMutableList()
-                        val i = list.indexOfFirst { it.url == editing?.url }
-                        if (i >= 0) list[i] = c else list.add(c)
-                        Opds.saveCatalogs(ctx, list)
-                        catalogs = list
+                        val c = OpdsCatalog("Флибуста", Opds.normalizeUrl(url))
+                        Opds.saveCatalogs(ctx, listOf(c))
+                        catalogs = listOf(c)
                         adding = false
                         editDialog = null
                         openCatalog(c)
@@ -555,15 +556,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             },
             dismissButton = {
                 Row {
-                    if (editing != null && catalogs.size > 1) {
-                        TextButton(onClick = {
-                            val list = catalogs.filter { it.url != editing.url }
-                            Opds.saveCatalogs(ctx, list)
-                            catalogs = list
-                            editDialog = null
-                            openCatalog(null)
-                        }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
-                    }
                     TextButton(onClick = { adding = false; editDialog = null }) { Text("Отмена") }
                 }
             },
