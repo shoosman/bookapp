@@ -81,7 +81,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.shoosman.bookapp.App
 import com.shoosman.bookapp.CrashLog
-import com.shoosman.bookapp.data.AudioSources
 import com.shoosman.bookapp.data.BookSearch
 import com.shoosman.bookapp.data.BookInfo
 import com.shoosman.bookapp.data.BookStatus
@@ -121,7 +120,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             entry.authors.any { author -> CoverFinder.norm(book.author).contains(CoverFinder.norm(author).split(' ').lastOrNull().orEmpty()) }
     }
     var catalogs by remember { mutableStateOf(Opds.catalogs(ctx)) }
-    // Всегда открываем общий поиск: одиночная Флибуста не должна скрывать аудиоисточники.
+    // На главном экране каталога — один поиск по Флибусте.
     var catalogUrl by rememberSaveable { mutableStateOf("") }
     val catalog = catalogs.firstOrNull { it.url == catalogUrl }
     val stack = rememberSaveable(
@@ -154,71 +153,51 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
     var globalResults by remember { mutableStateOf<List<OpdsEntry>>(emptyList()) }
     var globalErrors by remember { mutableStateOf(0) }
 
-    // OPDS и русскоязычные аудиокаталоги ищем параллельно. Каждый ответ
-    // появляется сразу; ошибка одного сайта не останавливает остальные.
+    // Один поиск через OPDS Флибусты. Аудио определяется по фактическим
+    // ссылкам на файлы, а не по надписям на сторонних сайтах.
     LaunchedEffect(globalQuery, catalogs, catalogUrl) {
         val q = globalQuery.trim()
         globalResults = emptyList()
         globalSearching = false
         globalErrors = 0
         if (catalogUrl.isNotEmpty() || q.length < 2) return@LaunchedEffect
-        delay(450)
+        delay(400)
         globalSearching = true
         try {
-            val unique = LinkedHashMap<String, OpdsEntry>()
-            val normalizedQuery = CoverFinder.norm(q)
-            fun publish(results: List<OpdsEntry>) {
+            val source = catalogs.firstOrNull()
+            if (source != null) {
+                val results = Opds.searchBooks(source, q)
+                val unique = LinkedHashMap<String, OpdsEntry>()
                 for (book in results) {
-                    // Для веб-аудио сохраняем отдельные варианты источников.
-                    val key = if (AudioSources.bookPage(book) != null) book.id else
-                        CoverFinder.norm(book.title) + "|" +
-                            CoverFinder.norm(book.authors.firstOrNull().orEmpty())
+                    val key = CoverFinder.norm(book.title) + "|" +
+                        CoverFinder.norm(book.authors.firstOrNull().orEmpty())
                     val prev = unique[key]
                     unique[key] = if (prev == null) book else prev.copy(
                         downloads = (prev.downloads + book.downloads).distinctBy { it.second },
                         related = (prev.related + book.related).distinct(),
+                        genres = (prev.genres + book.genres).distinct(),
                         coverUrl = prev.coverUrl ?: book.coverUrl,
                         summary = prev.summary.ifBlank { book.summary },
                     )
                 }
+                val normalized = CoverFinder.norm(q)
                 globalResults = unique.values.sortedByDescending { book ->
                     val title = CoverFinder.norm(book.title)
                     val author = CoverFinder.norm(book.authors.joinToString(" "))
                     when {
-                        title == normalizedQuery -> 100
-                        title.startsWith(normalizedQuery) -> 80
-                        title.contains(normalizedQuery) -> 60
-                        author.contains(normalizedQuery) -> 40
+                        title == normalized -> 100
+                        title.startsWith(normalized) -> 80
+                        title.contains(normalized) -> 60
+                        author.contains(normalized) -> 40
                         BookSearch.matches(q, book.authors.joinToString(" ")) -> 35
                         else -> 0
                     }
                 }
             }
-            supervisorScope {
-                val opdsJobs = catalogs.map { c ->
-                    launch {
-                        try {
-                            publish(Opds.searchBooks(c, q))
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            globalErrors++
-                        }
-                    }
-                }
-                val audioJobs = AudioSources.providers.map { provider ->
-                    launch {
-                        try {
-                            publish(AudioSources.search(provider, q))
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            globalErrors++
-                        }
-                    }
-                }
-                (opdsJobs + audioJobs).forEach { it.join() }
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            globalErrors = 1
         } finally {
             globalSearching = false
         }
@@ -375,8 +354,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                                 DropdownMenuItem(text = { Text("Все каталоги") }, onClick = { menu = false; openCatalog(null) })
                             }
                         }
-                    } else {
-                        IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Добавить каталог") }
                     }
                 },
             )
@@ -388,7 +365,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                 OutlinedTextField(
                     value = globalQuery,
                     onValueChange = { globalQuery = it },
-                    label = { Text("Искать книги и аудио во всех источниках") },
+                    label = { Text("Поиск по Флибусте") },
                     placeholder = { Text("Название книги или автор") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
                     trailingIcon = {
@@ -400,50 +377,20 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 )
                 if (globalQuery.trim().length >= 2) {
-                    val encoded = URLEncoder.encode(globalQuery.trim(), "UTF-8")
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://author.today/search?category=works&q=$encoded") },
-                            label = { Text("Author.Today") },
-                        )
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://www.litres.ru/search/?q=$encoded") },
-                            label = { Text("Литрес") },
-                        )
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://www.litres.ru/audiobooks/") },
-                            label = { Text("Литрес · аудио") },
-                        )
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://author.today/what-to-listen-to") },
-                            label = { Text("Author.Today · аудио") },
-                        )
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://litmarket.ru/") },
-                            label = { Text("ЛитМаркет") },
-                        )
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://litnet.com/") },
-                            label = { Text("Литнет") },
-                        )
-                    }
                     Text(
-                        "OPDS · KnigaHub · Aknigi24 · Abook",
-                        style = MaterialTheme.typography.labelSmall,
+                        "Текст и аудио из OPDS-каталога. Аудиоверсия доступна для скачивания, если Флибуста передаёт ссылку на аудиофайл.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                     if (globalSearching) {
                         LinearSearchProgress()
                     }
                     if (globalErrors > 0 && !globalSearching) {
-                        Text("Недоступных каталогов: $globalErrors", style = MaterialTheme.typography.bodySmall,
+                        Text("Флибуста сейчас не ответила. Попробуйте ещё раз или измените зеркало.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                     }
-                    if (!globalSearching && globalResults.isEmpty()) {
+                    if (!globalSearching && globalErrors == 0 && globalResults.isEmpty()) {
                         Text("Совпадений нет", modifier = Modifier.padding(16.dp))
                     }
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -458,7 +405,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                     catalogs,
                     onOpen = { openCatalog(it) },
                     onEdit = { editDialog = it },
-                    onAdd = { adding = true },
                     onOpenWebsite = onOpenBrowser,
                 )
                 return@Column
@@ -629,104 +575,52 @@ private fun CatalogList(
     catalogs: List<OpdsCatalog>,
     onOpen: (OpdsCatalog) -> Unit,
     onEdit: (OpdsCatalog) -> Unit,
-    onAdd: () -> Unit,
     onOpenWebsite: (String) -> Unit,
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
         items(catalogs, key = { it.url }) { c ->
             Row(
-                Modifier.fillMaxWidth().clickable { onOpen(c) }.padding(start = 16.dp, top = 12.dp, bottom = 12.dp),
+                Modifier.fillMaxWidth().clickable { onOpen(c) }
+                    .padding(start = 16.dp, top = 14.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(c.name, style = MaterialTheme.typography.titleMedium)
+                    Text("Флибуста · книжный каталог",
+                        style = MaterialTheme.typography.titleMedium)
                     Text(
-                        c.host,
+                        c.host + " · OPDS · поиск по текстам и доступным файлам",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = { onEdit(c) }) { Icon(Icons.Filled.MoreVert, "Изменить") }
-            }
-            HorizontalDivider()
-        }
-        item {
-            Text("Современная фантастика и фэнтези",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp))
-            Text("Эти источники открываются во встроенном браузере; это не OPDS-каталоги. Доступные для загрузки файлы можно импортировать в Чтец.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        }
-        items(listOf(
-            "Author.Today" to "https://author.today/",
-            "ЛитМаркет" to "https://litmarket.ru/",
-            "Литнет" to "https://litnet.com/",
-            "Литрес" to "https://www.litres.ru/",
-        )) { (name, url) ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onOpenWebsite(url) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.titleMedium)
-                    Text("Открыть сайт", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(onClick = { onEdit(c) }) {
+                    Icon(Icons.Filled.MoreVert, "Изменить зеркало")
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
             HorizontalDivider()
         }
         item {
-            Text(
-                "Каталоги аудиокниг",
+            Text("Аудиокниги на сайте Флибусты",
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp),
-            )
+                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp))
             Text(
-                "Русскоязычные каталоги фэнтези, ЛитРПГ и других жанров. " +
-                    "Пока открываются во встроенном браузере, не участвуют в общем OPDS-поиске. " +
-                    "Скачивание зависит от возможностей сайта.",
+                "На сайте flibusta.su есть отдельные аудиокниги. Этот сайт не предоставляет подтверждённый OPDS с аудио: " +
+                    "откроем его во встроенном браузере. Полная запись и скачивание могут быть платными.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-        }
-        items(listOf(
-            "KnigaHub · фэнтези и ЛитРПГ" to "https://knigahub.com/",
-            "Aknigi24 · аудио MP3" to "https://aknigi24.com/",
-            "Abook · аудиокниги и торренты" to "https://tor.abook.casa/category/torrent/",
-            "Литрес · аудиокниги" to "https://www.litres.ru/audiobooks/",
-            "Author.Today · аудио" to "https://author.today/what-to-listen-to",
-        )) { (name, url) ->
             Row(
-                Modifier.fillMaxWidth().clickable { onOpenWebsite(url) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clickable {
+                    onOpenWebsite("https://flibusta.su/top/audio/")
+                }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.titleMedium)
-                    Text("Открыть сайт", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text("Открыть аудиокниги Флибусты",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f))
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
-            HorizontalDivider()
-        }
-        item {
-            TextButton(onClick = onAdd, modifier = Modifier.padding(8.dp)) {
-                Icon(Icons.Filled.Add, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Добавить каталог OPDS")
-            }
-            Text(
-                "OPDS — открытый формат книжных каталогов: так устроены Флибуста, Project Gutenberg, домашний сервер Calibre и многие библиотеки.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
         }
     }
 }
@@ -775,8 +669,13 @@ private fun BookRow(e: OpdsEntry, isDownloaded: Boolean, onClick: () -> Unit) {
             Text(e.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (isDownloaded) Text("Скачано", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
-            AudioSources.sourceName(e)?.let { source ->
-                Text("Аудио · $source", style = MaterialTheme.typography.labelSmall,
+            if (e.downloads.any { (mime, url) ->
+                mime.startsWith("audio/") ||
+                    url.substringBefore('?').lowercase().let { path ->
+                        listOf(".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".aac", ".mp3.zip").any { path.endsWith(it) }
+                    }
+            }) {
+                Text("Есть аудиофайл", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary)
             }
             if (e.authors.isNotEmpty()) {
