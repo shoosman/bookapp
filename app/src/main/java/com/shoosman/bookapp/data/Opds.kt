@@ -153,10 +153,23 @@ object Opds {
             else -> listOf(searchUrl(t, q))
         }.distinct()
 
+        val successes = java.util.concurrent.atomic.AtomicInteger(0)
         val results = urls.map { url ->
             async(Dispatchers.IO) {
                 try {
-                    val entries = load(url).entries
+                    val firstPage = load(url)
+                    successes.incrementAndGet()
+                    val entries = firstPage.entries.toMutableList()
+                    // Флибуста иногда отдаёт результаты поиска частями.
+                    firstPage.nextUrl?.takeIf { it != url }?.let { next ->
+                        try {
+                            entries.addAll(load(next).entries)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Первая страница полезнее, чем пустая выдача.
+                        }
+                    }
                     if (!c.isFlibustaLike || !url.contains("searchType=authors")) {
                         entries.filter { it.isBook }
                     } else {
@@ -182,7 +195,23 @@ object Opds {
                 }
             }
         }.awaitAll().flatten()
-        results.distinctBy { it.id.ifBlank { it.title + "|" + it.authors.joinToString() } }
+        if (successes.get() == 0) {
+            error("Не удалось получить результаты поиска Флибусты. Проверьте адрес зеркала.")
+        }
+        // Несколько представлений одного произведения могут содержать разные
+        // форматы. Не теряем MP3, если у FB2 и аудио одинаковый ID.
+        val merged = LinkedHashMap<String, OpdsEntry>()
+        for (book in results) {
+            val key = book.id.ifBlank { book.title + "|" + book.authors.joinToString() }
+            val prev = merged[key]
+            merged[key] = if (prev == null) book else prev.copy(
+                downloads = (prev.downloads + book.downloads).distinctBy { it.second },
+                genres = (prev.genres + book.genres).distinct(),
+                related = (prev.related + book.related).distinct(),
+                coverUrl = prev.coverUrl ?: book.coverUrl,
+            )
+        }
+        merged.values.toList()
     }
 
     private fun fetch(url: String): String {
@@ -227,6 +256,7 @@ object Opds {
                     listOf(".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".aac").any { path.endsWith(it) }
                 }
             val isDownload = rel.startsWith("http://opds-spec.org/acquisition") ||
+                rel.startsWith("https://opds-spec.org/acquisition") ||
                 (rel == "enclosure" && supportedMedia)
             if (isDownload && (url.startsWith("https://") || url.startsWith("http://"))) {
                 mime to url
