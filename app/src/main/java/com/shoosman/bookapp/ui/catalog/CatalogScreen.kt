@@ -153,6 +153,15 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
     var globalResults by remember { mutableStateOf<List<OpdsEntry>>(emptyList()) }
     var globalErrors by remember { mutableStateOf(0) }
 
+    // После обновления старые источники удалены. Если был открыт другой
+    // каталог, возвращаемся к единому поиску Флибусты.
+    LaunchedEffect(catalogUrl, catalogs) {
+        if (catalogUrl.isNotEmpty() && catalog == null) {
+            catalogUrl = ""
+            stack.clear()
+        }
+    }
+
     // Один поиск через OPDS Флибусты. Аудио определяется по фактическим
     // ссылкам на файлы, а не по надписям на сторонних сайтах.
     LaunchedEffect(globalQuery, catalogs, catalogUrl) {
@@ -257,7 +266,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
         if (url != stack.lastOrNull()) stack.add(url)
     }
 
-    BackHandler(enabled = stack.isNotEmpty() && (stack.size > 1 || catalogs.size > 1)) {
+    BackHandler(enabled = stack.isNotEmpty()) {
         if (stack.size > 1) stack.removeAt(stack.lastIndex) else openCatalog(null)
     }
 
@@ -265,7 +274,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    if (stack.size > 1 || (stack.isNotEmpty() && catalogs.size > 1)) {
+                    if (stack.isNotEmpty()) {
                         IconButton(onClick = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else openCatalog(null) }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
                         }
@@ -318,7 +327,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                     } else {
                         Text(
                             when {
-                                catalog == null -> "Каталоги"
+                                catalog == null -> "Флибуста"
                                 stack.size > 1 -> feed?.title ?: catalog.name
                                 else -> catalog.name
                             },
