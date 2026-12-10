@@ -43,9 +43,14 @@ object Downloader {
         Http.client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("Сайт не отдал файл (код ${resp.code}). Возможно, нужно войти в аккаунт.")
             val body = resp.body ?: error("Пустой ответ сайта")
+            // Проверяем фактический ответ, даже если OPDS рекламирует ссылку как MP3:
+            // некоторые зеркала вместо файла возвращают HTML-страницу.
+            val actualType = body.contentType()?.let { "${it.type}/${it.subtype}" }
+            if (actualType == "text/html" || actualType == "application/xhtml+xml") {
+                error("По ссылке Флибуста вернула страницу, а не файл. Проверьте доступность скачивания на сайте.")
+            }
             val type = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-                ?: body.contentType()?.let { "${it.type}/${it.subtype}" }
-            if (type == "text/html") error("По ссылке открывается страница, а не файл. Нажмите на ней кнопку скачивания.")
+                ?: actualType
             val cd = contentDisposition ?: resp.header("Content-Disposition")
             val name = URLUtil.guessFileName(resp.request.url.toString(), cd, type).let { decodeName(it) }
             val root = File(ctx.cacheDir, "downloads")
