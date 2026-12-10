@@ -722,24 +722,12 @@ private fun BookSheet(
     val repo = App.instance.repo
     val scope = rememberCoroutineScope()
     val author = e.authors.joinToString(", ")
-    val audioPage = AudioSources.bookPage(e)
-    var sourceFiles by remember(e.id) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var sourceFilesLoading by remember(e.id) { mutableStateOf(audioPage != null) }
-    LaunchedEffect(e.id) {
-        if (audioPage != null) {
-            sourceFilesLoading = true
-            sourceFiles = AudioSources.directFiles(e)
-            sourceFilesLoading = false
-        }
-    }
     val books by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val existing = books.firstOrNull {
         CoverFinder.norm(it.title) == CoverFinder.norm(e.title) &&
             CoverFinder.norm(it.author).contains(CoverFinder.norm(e.authors.firstOrNull().orEmpty()).split(' ').lastOrNull().orEmpty())
     }
     var adding by remember { mutableStateOf(false) }
-    var litres by remember { mutableStateOf<String?>(null) }
-    var litresChecked by remember { mutableStateOf(false) }
     var replacementAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun askBeforeReplacing(files: List<Pair<String, String>>, action: () -> Unit) {
         val hasNewAudio = files.any { (type, url) ->
@@ -754,11 +742,6 @@ private fun BookSheet(
             (existing?.hasText == true && hasNewText)) {
             replacementAction = action
         } else action()
-    }
-
-    LaunchedEffect(e.id) {
-        litres = withContext(Dispatchers.IO) { runCatching { CoverFinder.litresPage(e.title, author) }.getOrNull() }
-        litresChecked = true
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -790,34 +773,6 @@ private fun BookSheet(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            if (audioPage != null) {
-                val downloadPage = AudioSources.downloadPage(e) ?: audioPage
-                Text(
-                    "Аудиокнига · ${AudioSources.sourceName(e) ?: "веб-каталог"}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                if (sourceFilesLoading) {
-                    LinearSearchProgress()
-                } else if (sourceFiles.isEmpty()) {
-                    Text(
-                        "Прямую ссылку на файл не удалось обнаружить. Скачивание доступно через страницу сайта во встроенном браузере.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Button(
-                    onClick = { onDismiss(); onOpenBrowser(downloadPage) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                ) {
-                    Text(when (AudioSources.sourceName(e)) {
-                        "Abook" -> "Открыть торрент на сайте"
-                        "KnigaHub" -> "Открыть запись на сайте"
-                        else -> "Открыть скачивание"
-                    })
-                }
-                TextButton(onClick = { onDismiss(); onOpenBrowser(audioPage) }) { Text("Страница книги") }
-            }
             if (existing != null) {
                 OutlinedButton(onClick = { onOpenBook(existing.id) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Уже в библиотеке: ${BookStatus.label(existing.status)}")
@@ -849,8 +804,8 @@ private fun BookSheet(
                 ) { Text(if (adding) "Добавляю…" else "Хочу прочитать") }
             }
 
-            // Можно получить текст и аудио из разных источников и объединить в одну запись.
-            val availableFiles = (e.downloads + sourceFiles).distinctBy { it.second }
+            // Флибуста: только фактически объявленные каталогом ссылки на файлы.
+            val availableFiles = e.downloads.distinctBy { it.second }
             val textFile = availableFiles.firstOrNull {
                 val mime = it.first.lowercase()
                 val url = it.second.substringBefore('?').lowercase()
@@ -861,16 +816,25 @@ private fun BookSheet(
             val audioFile = availableFiles.firstOrNull {
                 val mime = it.first.lowercase()
                 val url = it.second.substringBefore('?').lowercase()
-                mime.startsWith("audio/") || ((e.id.startsWith("librivox:") || audioPage != null) && url.endsWith(".zip")) ||
+                mime.startsWith("audio/") || url.endsWith(".mp3.zip") || url.endsWith(".m4b.zip") ||
                     url.endsWith(".mp3") ||
                     url.endsWith(".m4b") || url.endsWith(".m4a") ||
                     url.endsWith(".ogg") || url.endsWith(".opus") ||
                     url.endsWith(".flac")
             }
             val alternative = availableFiles.firstOrNull()
-            val audioTracks = if (audioPage != null && sourceFiles.none { it.first == "application/zip" }) {
-                sourceFiles.filter { it.first.startsWith("audio/") }
-            } else emptyList()
+            if (availableFiles.isEmpty()) {
+                Text(
+                    "Каталог не предоставляет прямых файлов для этой записи.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+            val audioTracks = availableFiles.filter { (mime, url) ->
+                mime.startsWith("audio/") &&
+                    !url.substringBefore('?').lowercase().endsWith(".zip")
+            }.distinctBy { it.second }
             var dl by remember(e.id, e.title) { mutableStateOf<String?>(null) }
             fun downloadFiles(files: List<Pair<String, String>>) {
                 if (dl != null || files.isEmpty()) return
@@ -887,14 +851,6 @@ private fun BookSheet(
                                 downloaded.file, downloaded.name, downloaded.mime, bookId,
                             ) {}
                             bookId = result.bookId
-                        }
-                        if (existing == null && bookId != null && audioPage != null) {
-                            repo.dao.get(bookId)?.let { created ->
-                                repo.dao.update(created.copy(
-                                    title = e.title,
-                                    author = author.ifBlank { created.author },
-                                ))
-                            }
                         }
                     }
                     dl = outcome.fold({ "Добавлено в библиотеку" }, { ErrorText.ru(it, "Не удалось скачать") })
@@ -970,17 +926,6 @@ private fun BookSheet(
                 Text(dl!!, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-
-            Text("Где купить", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-            val q = URLEncoder.encode(listOf(e.title, e.authors.firstOrNull().orEmpty()).joinToString(" ").trim(), "UTF-8")
-            val qTitle = URLEncoder.encode(e.title, "UTF-8")
-            when {
-                !litresChecked -> Text("Проверяю Литрес…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                litres != null -> TextButton(onClick = { onOpenBrowser(litres!!) }) { Text("Есть на Литресе — открыть") }
-                else -> TextButton(onClick = { onOpenBrowser("https://www.litres.ru/search/?q=$q") }) { Text("Искать на Литресе") }
-            }
-            TextButton(onClick = { onOpenBrowser("https://books.yandex.ru/search?text=$q") }) { Text("Искать в Яндекс Книгах") }
-            TextButton(onClick = { onOpenBrowser("https://author.today/search?category=works&q=$qTitle") }) { Text("Искать на Author.Today") }
 
             if (e.summary.isNotBlank()) {
                 Text("Аннотация", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
