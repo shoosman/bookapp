@@ -632,8 +632,8 @@ private fun CatalogList(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp))
             Text(
-                "На сайте flibusta.su есть отдельные аудиокниги. Этот сайт не предоставляет подтверждённый OPDS с аудио: " +
-                    "откроем его во встроенном браузере. Полная запись и скачивание могут быть платными.",
+                "На flibusta.su есть отдельные аудиокниги с кнопкой скачивания MP3. " +
+                    "Книги с сайта также участвуют в общем поиске; скачивание открывается во встроенном браузере.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -867,7 +867,7 @@ private fun BookSheet(
                     url.endsWith(".flac")
             }
             val alternative = availableFiles.firstOrNull()
-            if (availableFiles.isEmpty()) {
+            if (availableFiles.isEmpty() && suPage == null) {
                 Text(
                     "Каталог не предоставляет прямых файлов для этой записи.",
                     style = MaterialTheme.typography.bodySmall,
