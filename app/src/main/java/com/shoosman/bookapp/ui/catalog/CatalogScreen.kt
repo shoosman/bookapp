@@ -82,6 +82,7 @@ import coil.compose.AsyncImage
 import com.shoosman.bookapp.App
 import com.shoosman.bookapp.CrashLog
 import com.shoosman.bookapp.data.BookSearch
+import com.shoosman.bookapp.data.FlibustaSu
 import com.shoosman.bookapp.data.BookInfo
 import com.shoosman.bookapp.data.BookStatus
 import com.shoosman.bookapp.data.hasText
@@ -162,8 +163,8 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
         }
     }
 
-    // Один поиск через OPDS Флибусты. Аудио определяется по фактическим
-    // ссылкам на файлы, а не по надписям на сторонних сайтах.
+    // Два способа получения книг одного источника: OPDS для электронных
+    // форматов и сайт flibusta.su, на котором есть отдельные MP3-аудиокниги.
     LaunchedEffect(globalQuery, catalogs, catalogUrl) {
         val q = globalQuery.trim()
         globalResults = emptyList()
@@ -173,13 +174,15 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
         delay(400)
         globalSearching = true
         try {
-            val source = catalogs.firstOrNull()
-            if (source != null) {
-                val results = Opds.searchBooks(source, q)
-                val unique = LinkedHashMap<String, OpdsEntry>()
+            val unique = LinkedHashMap<String, OpdsEntry>()
+            val normalized = CoverFinder.norm(q)
+            fun publish(results: List<OpdsEntry>) {
                 for (book in results) {
-                    val key = CoverFinder.norm(book.title) + "|" +
-                        CoverFinder.norm(book.authors.firstOrNull().orEmpty())
+                    // Сохраняем отдельную карточку аудиокниги с flibusta.su:
+                    // OPDS-версии могут иметь то же название, но другие файлы.
+                    val key = if (FlibustaSu.page(book) != null) book.id else
+                        CoverFinder.norm(book.title) + "|" +
+                            CoverFinder.norm(book.authors.firstOrNull().orEmpty())
                     val prev = unique[key]
                     unique[key] = if (prev == null) book else prev.copy(
                         downloads = (prev.downloads + book.downloads).distinctBy { it.second },
@@ -189,7 +192,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                         summary = prev.summary.ifBlank { book.summary },
                     )
                 }
-                val normalized = CoverFinder.norm(q)
                 globalResults = unique.values.sortedByDescending { book ->
                     val title = CoverFinder.norm(book.title)
                     val author = CoverFinder.norm(book.authors.joinToString(" "))
@@ -203,10 +205,29 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                     }
                 }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            globalErrors = 1
+            supervisorScope {
+                val jobs = listOf(
+                    launch {
+                        try {
+                            catalogs.firstOrNull()?.let { publish(Opds.searchBooks(it, q)) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            globalErrors++
+                        }
+                    },
+                    launch {
+                        try {
+                            publish(FlibustaSu.search(q))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            globalErrors++
+                        }
+                    },
+                )
+                jobs.forEach { it.join() }
+            }
         } finally {
             globalSearching = false
         }
@@ -387,7 +408,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                 )
                 if (globalQuery.trim().length >= 2) {
                     Text(
-                        "Поиск по каталогу Флибусты. Аудиофайлы отображаются, если они доступны через OPDS.",
+                        "Поиск по Флибусте: электронные книги из OPDS и аудиокниги с flibusta.su.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -402,10 +423,10 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                         LinearSearchProgress()
                     }
                     if (globalErrors > 0 && !globalSearching) {
-                        Text("Флибуста сейчас не ответила. Попробуйте ещё раз или измените зеркало.", style = MaterialTheme.typography.bodySmall,
+                        Text("Часть источников Флибусты недоступна: $globalErrors из 2", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                     }
-                    if (!globalSearching && globalErrors == 0 && globalResults.isEmpty()) {
+                    if (!globalSearching && globalResults.isEmpty()) {
                         Text("Совпадений нет", modifier = Modifier.padding(16.dp))
                     }
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -676,6 +697,10 @@ private fun BookRow(e: OpdsEntry, isDownloaded: Boolean, onClick: () -> Unit) {
             Text(e.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (isDownloaded) Text("Скачано", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
+            if (FlibustaSu.page(e) != null) {
+                Text("Флибуста.su · сайт", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
             if (e.downloads.any { (mime, url) ->
                 mime.startsWith("audio/") ||
                     url.substringBefore('?').lowercase().let { path ->
@@ -729,6 +754,7 @@ private fun BookSheet(
     val repo = App.instance.repo
     val scope = rememberCoroutineScope()
     val author = e.authors.joinToString(", ")
+    val suPage = FlibustaSu.page(e)
     val books by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val existing = books.firstOrNull {
         CoverFinder.norm(it.title) == CoverFinder.norm(e.title) &&
@@ -780,6 +806,17 @@ private fun BookSheet(
                 }
             }
             Spacer(Modifier.height(16.dp))
+            if (suPage != null) {
+                Text(
+                    "Файл MP3 можно скачать на странице книги. Чтец перехватит доступную ссылку и предложит импортировать файл в библиотеку.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = { onDismiss(); onOpenBrowser(suPage) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                ) { Text("Открыть скачивание на flibusta.su") }
+            }
             if (existing != null) {
                 OutlinedButton(onClick = { onOpenBook(existing.id) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Уже в библиотеке: ${BookStatus.label(existing.status)}")
