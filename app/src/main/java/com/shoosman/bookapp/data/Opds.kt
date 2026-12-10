@@ -80,7 +80,8 @@ object Opds {
         // из пользовательского списка: остаётся только настроенное OPDS-зеркало Флибусты.
         // Скачанные книги при этом не затрагиваются.
         val result = saved.firstOrNull {
-            it.isFlibustaLike && runCatching { java.net.URL(it.url).path.startsWith("/opds") }.getOrDefault(false)
+            it.host.contains("flibusta", ignoreCase = true) &&
+                runCatching { java.net.URL(it.url).path.startsWith("/opds") }.getOrDefault(false)
         }?.let { listOf(it.copy(name = "Флибуста")) } ?: presets
         if (saved != result || raw == null) saveCatalogs(ctx, result)
         return result
@@ -88,7 +89,10 @@ object Opds {
 
     fun saveCatalogs(ctx: Context, list: List<OpdsCatalog>) {
         val a = org.json.JSONArray()
-        list.take(1).forEach {
+        list.firstOrNull {
+            it.host.contains("flibusta", ignoreCase = true) &&
+                runCatching { java.net.URL(it.url).path.startsWith("/opds") }.getOrDefault(false)
+        }?.let {
             a.put(org.json.JSONObject().put("name", "Флибуста").put("url", it.url))
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
