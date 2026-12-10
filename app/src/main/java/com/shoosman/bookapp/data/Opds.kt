@@ -58,40 +58,41 @@ object Opds {
         "https://librivox.org/api/feed/audiobooks/?format=json&limit=50&sort_order=desc&coverart=1",
     )
 
-    /** Готовые OPDS-каталоги; LibriVox больше не предлагается автоматически. */
-    val presets = listOf(
-        OpdsCatalog("Флибуста", "https://flibusta.is/opds"),
-        OpdsCatalog("Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/"),
-    )
+    /** Единственный встроенный книжный источник. */
+    val presets = listOf(OpdsCatalog("Флибуста", "https://flibusta.is/opds"))
 
     fun catalogs(ctx: Context): List<OpdsCatalog> {
-        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = p.getString(KEY_LIST, null)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_LIST, null)
         val saved = if (raw == null) {
-            val host = p.getString("host", null)?.ifBlank { null } ?: DEFAULT_HOST
+            val host = prefs.getString("host", null)?.ifBlank { null } ?: DEFAULT_HOST
             listOf(OpdsCatalog("Флибуста", "https://$host/opds"))
         } else runCatching {
-            val a = org.json.JSONArray(raw)
-            (0 until a.length()).map { a.getJSONObject(it).let { o ->
-                OpdsCatalog(o.getString("name"), o.getString("url"))
-            } }
+            val json = org.json.JSONArray(raw)
+            (0 until json.length()).map { i ->
+                json.getJSONObject(i).let { o ->
+                    OpdsCatalog(o.getString("name"), o.getString("url"))
+                }
+            }
         }.getOrDefault(emptyList())
 
-        // Однократный откат автоматически добавленного LibriVox.
-        // Не трогаем остальные OPDS-каталоги и настройки пользователя.
-        if (!p.getBoolean("librivox-removed", false)) {
-            val result = saved.filterNot { it.isLibriVox }
-            if (result.size != saved.size) saveCatalogs(ctx, result)
-            p.edit().putBoolean("librivox-removed", true).apply()
-            return result
-        }
-        return saved
+        // Один раз удаляем LibriVox, Gutenberg, KnigaHub и другие старые источники
+        // из пользовательского списка: остаётся только настроенное OPDS-зеркало Флибусты.
+        // Скачанные книги при этом не затрагиваются.
+        val result = saved.firstOrNull {
+            it.isFlibustaLike && runCatching { java.net.URL(it.url).path.startsWith("/opds") }.getOrDefault(false)
+        }?.let { listOf(it.copy(name = "Флибуста")) } ?: presets
+        if (saved != result || raw == null) saveCatalogs(ctx, result)
+        return result
     }
 
     fun saveCatalogs(ctx: Context, list: List<OpdsCatalog>) {
         val a = org.json.JSONArray()
-        list.forEach { a.put(org.json.JSONObject().put("name", it.name).put("url", it.url)) }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LIST, a.toString()).apply()
+        list.take(1).forEach {
+            a.put(org.json.JSONObject().put("name", "Флибуста").put("url", it.url))
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LIST, a.toString()).apply()
     }
 
     /** Адрес вида «flibusta.site» или полный — превращаем в адрес каталога. */
@@ -278,7 +279,23 @@ object Opds {
 
     private fun entry(e: Element, base: String): OpdsEntry {
         val links = e.children().filter { it.tagName() == "link" }
-        val isAcq = links.any { it.attr("rel").startsWith("http://opds-spec.org/acquisition") }
+        val downloads = links.mapNotNull { link ->
+            val rel = link.attr("rel")
+            val mime = link.attr("type")
+            val url = abs(base, link.attr("href"))
+            // OPDS acquisition и прямые аудиовложения (enclosure).
+            // Не принимаем обычные HTML-страницы и ссылки на плееры за аудиофайл.
+            val supportedMedia = mime.startsWith("audio/") ||
+                url.substringBefore('?').lowercase().let { path ->
+                    listOf(".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".aac").any { path.endsWith(it) }
+                }
+            val isDownload = rel.startsWith("http://opds-spec.org/acquisition") ||
+                (rel == "enclosure" && supportedMedia)
+            if (isDownload && (url.startsWith("https://") || url.startsWith("http://"))) {
+                mime to url
+            } else null
+        }.distinctBy { it.second }
+        val isAcq = downloads.isNotEmpty()
         val cover = links.firstOrNull { it.attr("rel") == "http://opds-spec.org/image" }
             ?: links.firstOrNull { it.attr("rel") == "http://opds-spec.org/image/thumbnail" || it.attr("rel") == "x-stanza-cover-image" }
         val nav = links.firstOrNull {
@@ -309,8 +326,7 @@ object Opds {
             seriesIndex = idx,
             isBook = isBook,
             related = related,
-            downloads = links.filter { it.attr("rel").startsWith("http://opds-spec.org/acquisition") }
-                .map { it.attr("type") to abs(base, it.attr("href")) },
+            downloads = downloads,
         )
     }
 
