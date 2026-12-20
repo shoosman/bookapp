@@ -762,8 +762,13 @@ class BookRepository(private val ctx: Context, db: AppDatabase) {
                 t += it.durationMs
             }
         } else {
-            val mapper = SyncMapper.build(content, tracks, dao.anchors(bookId), emptyList())
-            content.chapters.forEach { starts.add(mapper.msAt(it.start) to it.title) }
+            // Разметка аудиоглав является приближённой, если её нет в файле.
+            // Не пересчитываем названия/границы аудиоглав по ручным точкам
+            // «Аудио остановилось здесь»: иначе после одной правки границы
+            // главы внезапно сдвигаются, хотя исходный звук не менялся.
+            // Ручные точки влияют только на направление текст ↔ аудио.
+            val chapterEstimate = SyncMapper.build(content, tracks, emptyList(), emptyList())
+            content.chapters.forEach { starts.add(chapterEstimate.msAt(it.start) to it.title) }
         }
 
         // Наводим порядок: по возрастанию, без почти совпадающих, первая — с нуля.
