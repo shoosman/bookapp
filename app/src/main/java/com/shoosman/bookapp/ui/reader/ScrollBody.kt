@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,11 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.shoosman.bookapp.data.AppSettings
 import com.shoosman.bookapp.text.BookContent
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Режим прокрутки: весь текст одной лентой. */
 @Composable
@@ -46,6 +50,7 @@ fun ScrollBody(
     audioPara: Int,
     follow: Boolean,
     isPlaying: Boolean,
+    searchTarget: ReaderSearchResult?,
     onCharChange: (Int) -> Unit,
     onTap: () -> Unit,
     onLongPress: (ReaderTextHit) -> Unit,
@@ -53,6 +58,8 @@ fun ScrollBody(
 ) {
     val listState = rememberLazyListState()
     val bars = WindowInsets.systemBars.asPaddingValues()
+    val scope = rememberCoroutineScope()
+    var pendingSearchLine by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var restored by remember { mutableStateOf(false) }
     val charChange by rememberUpdatedState(onCharChange)
 
@@ -62,6 +69,16 @@ fun ScrollBody(
     }
     LaunchedEffect(Unit) {
         jumps.collect { listState.scrollToItem(c.paragraphAt(it)) }
+    }
+    LaunchedEffect(searchTarget?.charPos) {
+        pendingSearchLine = null
+        searchTarget?.let { listState.scrollToItem(c.paragraphAt(it.charPos)) }
+    }
+    LaunchedEffect(pendingSearchLine) {
+        val (paragraph, offsetPx) = pendingSearchLine ?: return@LaunchedEffect
+        if (searchTarget != null) {
+            listState.scrollToItem(paragraph, offsetPx)
+        }
     }
     LaunchedEffect(restored) {
         if (!restored) return@LaunchedEffect
@@ -92,7 +109,15 @@ fun ScrollBody(
         ),
     ) {
         itemsIndexed(c.paragraphs) { i, p ->
-            ScrollParagraph(i, p.start, p.text, p.kind, settings, i == audioPara, onTap, onLongPress)
+            ScrollParagraph(
+                i, p.start, p.text, p.kind, settings, i == audioPara,
+                searchTarget = searchTarget,
+                onTap = onTap,
+                onLongPress = onLongPress,
+                onTargetLine = { para, offset ->
+                    if (pendingSearchLine != (para to offset)) pendingSearchLine = para to offset
+                },
+            )
         }
     }
 }
@@ -106,20 +131,32 @@ private fun ScrollParagraph(
     kind: com.shoosman.bookapp.text.ParaKind,
     s: AppSettings,
     highlighted: Boolean,
+    searchTarget: ReaderSearchResult?,
     onTap: () -> Unit,
     onLongPress: (ReaderTextHit) -> Unit,
+    onTargetLine: (Int, Int) -> Unit,
 ) {
+    val density = LocalDensity.current
     val look = paraLook(kind, s, MaterialTheme.colorScheme.onBackground)
     val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+    val searchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
     val tap by rememberUpdatedState(onTap)
     val longPress by rememberUpdatedState(onLongPress)
     var textLayout by remember(index, text) { mutableStateOf<TextLayoutResult?>(null) }
 
     Box(Modifier.fillMaxWidth().padding(top = look.top, bottom = look.bottom, start = look.start)) {
         Text(
-            text,
+            text = searchHighlighted(text, startChar, searchTarget, searchColor),
             style = look.style,
-            onTextLayout = { textLayout = it },
+            onTextLayout = { layout ->
+                textLayout = layout
+                val at = searchTarget?.charPos?.minus(startChar) ?: -1
+                if (at in text.indices) {
+                    val line = layout.getLineForOffset(at)
+                    val topPx = with(density) { look.top.roundToPx() }
+                    onTargetLine(index, (layout.getLineTop(line).roundToInt() + topPx - 32).coerceAtLeast(0))
+                }
+            },
             modifier = Modifier.fillMaxWidth()
                 .then(if (highlighted) Modifier.background(highlightColor, RoundedCornerShape(4.dp)) else Modifier)
                 .pointerInput(index, text) {
