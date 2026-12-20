@@ -129,8 +129,15 @@ class SyncMapper private constructor(
             }
 
             val result = ArrayList<Point>()
-            // Сначала ручные точки: по времени, отбрасывая противоречащие более ранним.
-            for (a in anchors.sortedBy { it.audioMs }) insert(result, Point(a.audioMs, weightOf(a.charPos)))
+            // Ручные точки приоритетнее автоматических. При повторной
+            // корректировке той же миллисекунды используем последнюю запись,
+            // а не оставляем старую привязку, которая могла быть ошибочной.
+            val manual = anchors.asSequence()
+                .filter { !it.deleted && it.audioMs in 0..totalMs }
+                .groupBy { it.audioMs }
+                .values.map { group -> group.maxBy { it.id } }
+                .sortedBy { it.audioMs }
+            for (a in manual) insert(result, Point(a.audioMs, weightOf(a.charPos)))
             // Затем автоматические.
             insert(result, Point(0, 0))
             insert(result, Point(totalMs, totalWeight))
@@ -150,28 +157,71 @@ class SyncMapper private constructor(
         }
 
         /**
-         * Пары «время ↔ символ» для начал глав. Сначала пробуем главы, зашитые в аудио,
-         * потом начала аудиофайлов — если их количество совпадает с главами текста.
+         * Автоматические привязки глав используем только при согласованной
+         * нумерации. Одно лишь совпадение количества глав ненадёжно:
+         * вступление, пролог или реклама в аудио способны сместить весь текст
+         * на одну главу.
          */
-        private fun chapterPoints(content: BookContent, tracks: List<TrackEntity>, audioMarks: List<Long>): List<Pair<Long, Int>> {
+        private fun chapterNumber(title: String): Int? {
+            val m = Regex("""(?iu)(?:глава|chapter|часть|part)\s*[№#:\-]*\s*(\d{1,3})(?!\d)""")
+                .find(title)
+            if (m != null) return m.groupValues[1].toIntOrNull()
+            // Число без названия — только если оно составляет всё имя файла.
+            return Regex("""^0*(\d{1,3})(?:\.(?:mp3|m4a|m4b|ogg))?$""", RegexOption.IGNORE_CASE)
+                .matchEntire(title.trim())?.groupValues?.get(1)?.toIntOrNull()
+        }
+
+        private fun isIntro(title: String): Boolean =
+            Regex("""(?iu)вступлени|предислови|издательств|аннотаци|intro|приветстви""")
+                .containsMatchIn(title)
+
+        private fun chapterPoints(
+            content: BookContent,
+            tracks: List<TrackEntity>,
+            audioMarks: List<Long>,
+        ): List<Pair<Long, Int>> {
             val all = content.chapters
             if (all.isEmpty()) return emptyList()
             val minDepth = all.minOf { it.depth }
             val top = all.filter { it.depth == minDepth }
-            val leaves = all.filterIndexed { i, c -> i == all.lastIndex || all[i + 1].depth <= c.depth }
+            val leaves = all.filterIndexed { i, c ->
+                i == all.lastIndex || all[i + 1].depth <= c.depth
+            }
+            val candidates = listOf(all, leaves, top).distinct()
 
-            val starts = LongArray(tracks.size)
-            for (i in 1 until tracks.size) starts[i] = starts[i - 1] + tracks[i - 1].durationMs
+            val trackStarts = LongArray(tracks.size)
+            for (i in 1 until tracks.size) {
+                trackStarts[i] = trackStarts[i - 1] + tracks[i - 1].durationMs
+            }
 
-            for (marks in listOf(audioMarks, starts.toList())) {
+            // Проверяем номера глав, если они присутствуют в именах аудиофайлов.
+            fun consistent(candidate: List<com.shoosman.bookapp.text.Chapter>, shift: Int): Boolean {
+                val compared = candidate.mapIndexedNotNull { i, chapter ->
+                    val textNumber = chapterNumber(chapter.title)
+                    val audioNumber = tracks.getOrNull(i + shift)?.title?.let(::chapterNumber)
+                    if (textNumber != null && audioNumber != null) textNumber == audioNumber else null
+                }
+                // Если почти все сравнимые номера противоречат друг другу,
+                // не создаём ложные точные привязки.
+                return compared.size < 2 || compared.count { it } * 5 >= compared.size * 4
+            }
+
+            for (marks in listOf(audioMarks, trackStarts.toList())) {
                 if (marks.size < 2) continue
-                for (candidate in listOf(all, leaves, top)) {
+                val isFileBoundary = marks.size == tracks.size && marks == trackStarts.toList()
+                for (candidate in candidates) {
                     if (candidate.size == marks.size) {
-                        return candidate.mapIndexed { i, c -> marks[i] to c.start }
+                        if (!isFileBoundary || consistent(candidate, 0)) {
+                            return candidate.mapIndexed { i, ch -> marks[i] to ch.start }
+                        }
                     }
-                    // Частый случай: первая часть — вступление от издательства.
-                    if (candidate.size == marks.size - 1) {
-                        return candidate.mapIndexed { i, c -> marks[i + 1] to c.start }
+                    // Разрешаем смещение на одно вступление только при
+                    // явном названии вводного файла, а не по разнице размеров.
+                    if (isFileBoundary && candidate.size == marks.size - 1 &&
+                        tracks.isNotEmpty() && isIntro(tracks[0].title) &&
+                        !isIntro(candidate[0].title) && consistent(candidate, 1)
+                    ) {
+                        return candidate.mapIndexed { i, ch -> marks[i + 1] to ch.start }
                     }
                 }
             }
