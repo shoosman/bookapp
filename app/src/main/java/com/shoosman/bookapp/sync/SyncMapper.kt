@@ -194,6 +194,32 @@ class SyncMapper private constructor(
                 trackStarts[i] = trackStarts[i - 1] + tracks[i - 1].durationMs
             }
 
+            // Надёжнее не количество глав, а их явные номера в аудиофайлах
+            // и электронной книге: тогда вступление или пропущенная глава
+            // не создают сдвиг на одну главу во всём произведении.
+            val chapterByNumber = all.mapNotNull { chapter ->
+                chapterNumber(chapter.title)?.let { it to chapter }
+            }.groupBy { it.first }.mapNotNull { (number, matches) ->
+                if (matches.size == 1) number to matches.single().second.start else null
+            }.toMap()
+            val explicitMatches = tracks.mapIndexedNotNull { index, track ->
+                val number = chapterNumber(track.title) ?: return@mapIndexedNotNull null
+                val char = chapterByNumber[number] ?: return@mapIndexedNotNull null
+                trackStarts[index] to char
+            }.distinctBy { it.second }
+            val orderedMatches = ArrayList<Pair<Long, Int>>()
+            for ((ms, char) in explicitMatches) {
+                val last = orderedMatches.lastOrNull()
+                if (last == null || (ms > last.first && char > last.second)) {
+                    orderedMatches.add(ms to char)
+                }
+            }
+            if (orderedMatches.size >= 3 ||
+                (orderedMatches.size >= 2 && tracks.size <= 3)
+            ) {
+                return orderedMatches
+            }
+
             // Проверяем номера глав, если они присутствуют в именах аудиофайлов.
             fun consistent(candidate: List<com.shoosman.bookapp.text.Chapter>, shift: Int): Boolean {
                 val compared = candidate.mapIndexedNotNull { i, chapter ->
