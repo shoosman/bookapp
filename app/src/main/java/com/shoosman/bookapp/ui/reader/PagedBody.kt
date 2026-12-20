@@ -82,6 +82,8 @@ fun PagedBody(
     follow: Boolean,
     isPlaying: Boolean,
     chapterTitle: String,
+    searchTarget: ReaderSearchResult?,
+    searchNavigationVisible: Boolean,
     onCharChange: (Int) -> Unit,
     onTapCenter: () -> Unit,
     onLongPress: (ReaderTextHit) -> Unit,
@@ -95,7 +97,8 @@ fun PagedBody(
     val bars = WindowInsets.systemBars.asPaddingValues()
     // Подпись главы снизу — отдельная область. Увеличиваем резерв при
     // крупном шрифте и интервале, чтобы последняя строка не обрезалась.
-    val footerClearance = (settings.fontSize * settings.lineHeight + 32f).dp
+    val footerClearance = (settings.fontSize * settings.lineHeight + 32f).dp +
+        (if (searchNavigationVisible) 56.dp else 0.dp)
     val scope = rememberCoroutineScope()
 
     val tapCenter by rememberUpdatedState(onTapCenter)
@@ -294,7 +297,7 @@ fun PagedBody(
                         },
                         label = "page",
                     ) { p ->
-                        PageContent(c, p.pages[p.page], settings, audioPara,
+                        PageContent(c, p.pages[p.page], settings, audioPara, searchTarget,
                             onBounds = { index, slice, bounds ->
                                 val hit = hitAreas.getOrPut(p.key to index) {
                                     TextHit(slice.para, slice.from, slice.to - slice.from)
@@ -345,11 +348,13 @@ private fun PageContent(
     page: Page,
     s: AppSettings,
     audioPara: Int,
+    searchTarget: ReaderSearchResult?,
     onBounds: (Int, Slice, Rect) -> Unit,
     onLayout: (Int, Slice, TextLayoutResult) -> Unit,
 ) {
     val color = MaterialTheme.colorScheme.onBackground
     val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+    val searchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
     Column(Modifier.fillMaxSize()) {
         for ((index, slice) in page.slices.withIndex()) {
             val p = c.paragraphs[slice.para]
@@ -367,7 +372,7 @@ private fun PageContent(
                 ),
             ) {
                 Text(
-                    text,
+                    text = searchHighlighted(text, p.start + slice.from, searchTarget, searchColor),
                     style = look.style,
                     onTextLayout = { layout -> onLayout(index, slice, layout) },
                     modifier = Modifier
