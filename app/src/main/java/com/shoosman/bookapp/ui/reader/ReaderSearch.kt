@@ -1,6 +1,10 @@
 package com.shoosman.bookapp.ui.reader
 
 import com.shoosman.bookapp.text.BookContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import java.util.Locale
 
 /** Позиция найденной фразы в общей нумерации символов книги. */
@@ -53,5 +57,22 @@ object ReaderSearch {
             }
         }
         return out
+    }
+}
+
+/** Подсветка найденного совпадения без изменения исходного текста или разметки. */
+fun searchHighlighted(
+    text: String,
+    globalStart: Int,
+    target: ReaderSearchResult?,
+    highlightColor: Color,
+): AnnotatedString {
+    if (target == null) return AnnotatedString(text)
+    val from = (target.charPos - globalStart).coerceAtLeast(0)
+    val to = (target.charPos + target.length - globalStart).coerceAtMost(text.length)
+    if (from >= to) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        addStyle(SpanStyle(background = highlightColor), from, to)
     }
 }
