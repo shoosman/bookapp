@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,9 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.automirrored.filled.Notes
@@ -46,10 +50,14 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
@@ -60,6 +68,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
@@ -107,6 +116,8 @@ import com.shoosman.bookapp.ui.settings.TextSettingsPanel
 import com.shoosman.bookapp.ui.theme.isDarkTheme
 import com.shoosman.bookapp.ui.theme.schemeFor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -239,6 +250,12 @@ private fun ReaderContent(
 
     var showUi by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
+    var readerMenu by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember(c) { mutableStateOf<List<ReaderSearchResult>>(emptyList()) }
+    var searchBusy by remember { mutableStateOf(false) }
+    var searchIndex by remember { mutableIntStateOf(-1) }
+    var searchActive by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ReaderTextHit?>(null) }
     var follow by rememberSaveable { mutableStateOf(true) }
 
@@ -251,6 +268,30 @@ private fun ReaderContent(
         follow = false
         jumps.tryEmit(char.coerceIn(0, c.totalChars))
     }
+
+    LaunchedEffect(c, searchQuery) {
+        val q = searchQuery.trim()
+        searchResults = emptyList()
+        searchBusy = q.length >= 2
+        if (q.length < 2) return@LaunchedEffect
+        delay(220)
+        try {
+            searchResults = withContext(Dispatchers.Default) { ReaderSearch.find(c, q) }
+        } finally {
+            searchBusy = false
+        }
+    }
+
+    fun goToSearch(index: Int) {
+        if (searchResults.isEmpty()) return
+        val safeIndex = ((index % searchResults.size) + searchResults.size) % searchResults.size
+        searchIndex = safeIndex
+        searchActive = true
+        sheet = null
+        showUi = false
+        jumpTo(searchResults[safeIndex].charPos)
+    }
+    val searchTarget = if (searchActive) searchResults.getOrNull(searchIndex) else null
 
     LaunchedEffect(Unit) {
         snapshotFlow { curChar }.collectLatest {
@@ -383,6 +424,8 @@ private fun ReaderContent(
                     follow = follow,
                     isPlaying = audioActive && ps.isPlaying,
                     chapterTitle = chapterTitle,
+                    searchTarget = searchTarget,
+                    searchNavigationVisible = searchActive,
                     onCharChange = { curChar = it },
                     onTapCenter = { showUi = !showUi },
                     onLongPress = { selected = it },
@@ -408,6 +451,7 @@ private fun ReaderContent(
                     audioPara = audioPara,
                     follow = follow,
                     isPlaying = audioActive && ps.isPlaying,
+                    searchTarget = searchTarget,
                     onCharChange = { curChar = it },
                     onTap = { showUi = !showUi },
                     onLongPress = { selected = it },
@@ -459,10 +503,41 @@ private fun ReaderContent(
                         Icon(if (readerDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                             if (readerDark) "Светлая тема" else "Тёмная тема")
                     }
-                    IconButton(onClick = { sheet = "toc" }) { Icon(Icons.AutoMirrored.Filled.List, "Оглавление") }
-                    IconButton(onClick = { addBookmark(curPara) }) { Icon(Icons.Filled.BookmarkAdd, "Добавить закладку") }
-                    IconButton(onClick = { sheet = "bookmarks" }) { Icon(Icons.Filled.Bookmarks, "Закладки") }
-                    IconButton(onClick = { sheet = "text" }) { Icon(Icons.Filled.FormatSize, "Оформление") }
+                    IconButton(onClick = { addBookmark(curPara) }) {
+                        Icon(Icons.Filled.BookmarkAdd, "Добавить закладку")
+                    }
+                    // Поиск, оглавление и оформление сгруппированы, чтобы
+                    // верхняя панель не разрасталась дополнительными кнопками.
+                    Box {
+                        IconButton(onClick = { readerMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, "Меню читалки")
+                        }
+                        DropdownMenu(
+                            expanded = readerMenu,
+                            onDismissRequest = { readerMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Поиск по тексту") },
+                                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                                onClick = { readerMenu = false; sheet = "search" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Оглавление") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+                                onClick = { readerMenu = false; sheet = "toc" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Закладки") },
+                                leadingIcon = { Icon(Icons.Filled.Bookmarks, null) },
+                                onClick = { readerMenu = false; sheet = "bookmarks" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Оформление") },
+                                leadingIcon = { Icon(Icons.Filled.FormatSize, null) },
+                                onClick = { readerMenu = false; sheet = "text" },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -504,6 +579,38 @@ private fun ReaderContent(
                         ) {
                             ReadListenSwitch(enabled = mapper != null) { backToAudio() }
                         }
+                    }
+                }
+            }
+        }
+
+        if (searchActive && sheet != "search") {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding().padding(bottom = if (showUi) 156.dp else 12.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { sheet = "search" }) {
+                        Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("${searchIndex + 1} / ${searchResults.size}")
+                    }
+                    IconButton(
+                        onClick = { goToSearch(searchIndex - 1) },
+                        enabled = searchResults.isNotEmpty(),
+                    ) { Icon(Icons.Filled.ChevronLeft, "Предыдущее совпадение") }
+                    IconButton(
+                        onClick = { goToSearch(searchIndex + 1) },
+                        enabled = searchResults.isNotEmpty(),
+                    ) { Icon(Icons.Filled.ChevronRight, "Следующее совпадение") }
+                    IconButton(onClick = { searchActive = false; searchIndex = -1 }) {
+                        Icon(Icons.Filled.Close, "Закрыть поиск")
                     }
                 }
             }
@@ -562,6 +669,91 @@ private fun ReaderContent(
 
     // ---------- Нижние листы ----------
     when (sheet) {
+        "search" -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            ) {
+                Text("Поиск по книге", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { value ->
+                        searchQuery = value
+                        searchResults = emptyList()
+                        searchIndex = -1
+                        searchActive = false
+                    },
+                    label = { Text("Слово или фраза") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) IconButton(onClick = {
+                            searchQuery = ""
+                            searchResults = emptyList()
+                            searchIndex = -1
+                            searchActive = false
+                        }) { Icon(Icons.Filled.Close, "Очистить запрос") }
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                when {
+                    searchBusy -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text("Ищу в тексте…")
+                        }
+                    }
+                    searchQuery.trim().length < 2 -> Text(
+                        "Введите не менее двух символов.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    searchResults.isEmpty() -> Text("Совпадений нет.")
+                    else -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (searchResults.size == 500) "Первые 500 совпадений"
+                                else "Найдено: ${searchResults.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { goToSearch(if (searchIndex < 0) 0 else searchIndex + 1) }) {
+                                Text("Следующее")
+                                Icon(Icons.Filled.ChevronRight, null)
+                            }
+                        }
+                        LazyColumn(
+                            Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                        ) {
+                            itemsIndexed(searchResults) { index, result ->
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clickable { goToSearch(index) }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        result.excerpt,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (result.chapter.isNotBlank()) {
+                                        Text(
+                                            result.chapter,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                androidx.compose.material3.HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+            }
+        }
         "toc" -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             Text("Оглавление", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             val tocState = rememberLazyListState(initialFirstVisibleItemIndex = (curChapter - 3).coerceAtLeast(0))
