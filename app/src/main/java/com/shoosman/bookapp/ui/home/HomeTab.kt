@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,7 +177,11 @@ private fun ContinueCard(
             .clickable { resumeLastMode() },
     ) {
         Row(Modifier.padding(16.dp)) {
-            Cover(book.title, book.author, book.coverPath, Modifier.size(92.dp, 134.dp))
+            // Обложка открывает карточку книги, а не аудио/текстовый плеер.
+            Cover(
+                book.title, book.author, book.coverPath,
+                Modifier.size(92.dp, 134.dp).clickable { onOpenBook(book.id) },
+            )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -190,6 +195,7 @@ private fun ContinueCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.clickable { onOpenBook(book.id) },
                 )
                 if (book.author.isNotBlank()) {
                     Text(
@@ -218,6 +224,12 @@ private fun ContinueCard(
                             Text("${(book.audioProgress * 100).toInt()}%")
                         }
                     }
+                }
+                // Отдельный очевидный переход к статусу «Читаю/Прочитано»,
+                // оценкам и заметкам. Нажатие на остальную карточку по-прежнему
+                // продолжает чтение в последнем использованном режиме.
+                TextButton(onClick = { onOpenBook(book.id) }) {
+                    Text("О книге · изменить статус")
                 }
             }
         }
