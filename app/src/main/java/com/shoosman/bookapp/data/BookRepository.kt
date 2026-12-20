@@ -698,7 +698,20 @@ class BookRepository(private val ctx: Context, db: AppDatabase) {
      */
     suspend fun embeddedMarks(book: BookEntity, tracks: List<TrackEntity>): List<AudioChapter> = withContext(Dispatchers.IO) {
         if (tracks.isEmpty()) return@withContext emptyList()
-        val key = tracks.joinToString("|") { it.uri }.hashCode().toString()
+        // Ключ учитывает не только URL, но и длительность/метаданные файла.
+        // Иначе после замены аудиофайлов по тем же путям остаётся устаревшая
+        // разметка глав, и названия не соответствуют звучащему фрагменту.
+        val key = tracks.joinToString("|") { track ->
+            val uri = Uri.parse(track.uri)
+            val file = if (uri.scheme == "file") uri.path?.let(::File) else null
+            listOf(
+                track.uri,
+                track.title,
+                track.durationMs.toString(),
+                file?.length()?.toString().orEmpty(),
+                file?.lastModified()?.toString().orEmpty(),
+            ).joinToString(":")
+        }.hashCode().toString()
         val cache = File(book.dir, "chapters.cache")
         runCatching {
             val lines = cache.readLines()
