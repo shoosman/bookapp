@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -163,6 +164,24 @@ fun ReaderScreen(
     // Независимая цветовая схема для текста, без смены темы всего приложения.
     val readerTheme = settings.readerTheme.takeIf { it == "light" || it == "dark" } ?: settings.theme
     val readerColors = schemeFor(readerTheme, settings.accent)
+    val activity = remember(readerCtx) { readerCtx.findActivity() }
+    // enableEdgeToEdge() управляет значками системной строки по общей теме.
+    // У текстовой читалки своя тема: переключаем цвет значков отдельно,
+    // сохраняя исходный режим после закрытия читалки.
+    val darkReader = isDarkTheme(readerTheme, isSystemInDarkTheme())
+    DisposableEffect(activity, darkReader) {
+        val window = activity?.window
+        if (window == null) {
+            onDispose { }
+        } else {
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            val previousLightIcons = controller.isAppearanceLightStatusBars
+            controller.isAppearanceLightStatusBars = !darkReader
+            onDispose {
+                controller.isAppearanceLightStatusBars = previousLightIcons
+            }
+        }
+    }
     MaterialTheme(colorScheme = readerColors) {
         CompositionLocalProvider(LocalContentColor provides readerColors.onBackground) {
             if (c == null || b == null) {
