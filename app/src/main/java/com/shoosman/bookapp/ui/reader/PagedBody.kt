@@ -93,6 +93,9 @@ fun PagedBody(
     val resolver = LocalFontFamilyResolver.current
     val direction = LocalLayoutDirection.current
     val bars = WindowInsets.systemBars.asPaddingValues()
+    // Подпись главы снизу — отдельная область. Увеличиваем резерв при
+    // крупном шрифте и интервале, чтобы последняя строка не обрезалась.
+    val footerClearance = (settings.fontSize * settings.lineHeight + 32f).dp
     val scope = rememberCoroutineScope()
 
     val tapCenter by rememberUpdatedState(onTapCenter)
@@ -112,12 +115,18 @@ fun PagedBody(
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
-                .padding(start = 22.dp, end = 22.dp, top = bars.calculateTopPadding() + 20.dp, bottom = bars.calculateBottomPadding() + 34.dp),
+                .padding(
+                    start = 22.dp, end = 22.dp,
+                    top = bars.calculateTopPadding() + 20.dp,
+                    bottom = bars.calculateBottomPadding() + footerClearance,
+                ),
         ) {
             val widthPx = constraints.maxWidth
-            val heightPx = constraints.maxHeight
-            val paginator = remember(c, settings.fontSize, settings.lineHeight, settings.serif, settings.justify, widthPx, heightPx, density) {
-                Paginator(c, settings, widthPx, heightPx, density, TextMeasurer(resolver, density, direction, 0))
+            // Погрешности TextMeasurer и реального Text особенно заметны на
+            // последней строке; одна дополнительная страховка от отсечения.
+            val safeHeightPx = (constraints.maxHeight - with(density) { 8.dp.roundToPx() }).coerceAtLeast(1)
+            val paginator = remember(c, settings.fontSize, settings.lineHeight, settings.serif, settings.justify, widthPx, safeHeightPx, density) {
+                Paginator(c, settings, widthPx, safeHeightPx, density, TextMeasurer(resolver, density, direction, 0))
             }
             var pos by remember(paginator) { mutableStateOf<PagePos?>(null) }
 
