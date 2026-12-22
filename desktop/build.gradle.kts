@@ -31,3 +31,17 @@ compose.desktop {
         }
     }
 }
+
+dependencies {
+    implementation("androidx.room:room-common-jvm:2.7.2")
+    implementation("net.java.dev.jna:jna:5.16.0")
+}
+kotlin.sourceSets.main {
+    kotlin.srcDir("../app/src/main/java")
+    kotlin.include("*.kt", "com/shoosman/bookapp/text/*.kt",
+        "com/shoosman/bookapp/data/Entities.kt",
+        "com/shoosman/bookapp/ui/reader/ReaderSearch.kt",
+        "com/shoosman/bookapp/sync/BookDoc.kt",
+        "com/shoosman/bookapp/sync/GitHub.kt",
+        "com/shoosman/bookapp/sync/SyncMapper.kt")
+}

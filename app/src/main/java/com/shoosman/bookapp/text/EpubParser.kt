@@ -1,6 +1,6 @@
 package com.shoosman.bookapp.text
 
-import android.net.Uri
+import java.net.URLDecoder
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -120,7 +120,7 @@ object EpubParser {
 
     /** Склеивает относительный путь внутри архива и раскодирует %20 и подобное. */
     fun resolve(base: String, href: String): String {
-        val decoded = Uri.decode(href)
+        val decoded = runCatching { URLDecoder.decode(href.replace("+", "%2B"), "UTF-8") }.getOrDefault(href)
         val parts = ArrayList<String>()
         if (!decoded.startsWith("/") && base.isNotEmpty()) parts.addAll(base.split('/'))
         for (seg in decoded.split('/')) {

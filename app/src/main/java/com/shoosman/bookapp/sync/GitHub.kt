@@ -1,6 +1,6 @@
 package com.shoosman.bookapp.sync
 
-import android.util.Base64
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import com.shoosman.bookapp.net.Http
@@ -111,6 +111,7 @@ class GitHubApi(private val token: String, val repo: String) {
     fun tree(treeSha: String): Map<String, String> {
         val json = get("/repos/$repo/git/trees/$treeSha?recursive=1") as JSONObject
         val arr = json.getJSONArray("tree")
+        check(!json.optBoolean("truncated")) { "GitHub вернул неполный список файлов. Синхронизация остановлена." }
         val out = HashMap<String, String>()
         for (i in 0 until arr.length()) {
             val e = arr.getJSONObject(i)
@@ -121,12 +122,12 @@ class GitHubApi(private val token: String, val repo: String) {
 
     fun blob(sha: String): ByteArray {
         val json = get("/repos/$repo/git/blobs/$sha") as JSONObject
-        return Base64.decode(json.getString("content").replace("\n", ""), Base64.DEFAULT)
+        return Base64.getDecoder().decode(json.getString("content").replace("\n", ""))
     }
 
     fun createBlob(bytes: ByteArray): String {
         val body = JSONObject()
-            .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("content", Base64.getEncoder().encodeToString(bytes))
             .put("encoding", "base64")
         return (post("/repos/$repo/git/blobs", body) as JSONObject).getString("sha")
     }

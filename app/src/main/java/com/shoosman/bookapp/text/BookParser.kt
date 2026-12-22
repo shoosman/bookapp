@@ -64,7 +64,7 @@ object BookParser {
                 zip.getInputStream(entry).buffered().use { Fb2Parser.parse(it) }
             }
             "inner-epub" -> {
-                val tmp = File(file.parentFile, "inner.epub")
+                val tmp = File.createTempFile("inner-", ".epub", file.parentFile)
                 ZipFile(file).use { zip ->
                     val entry = zip.entries().asSequence().first { it.name.lowercase().endsWith(".epub") }
                     zip.getInputStream(entry).use { input -> tmp.outputStream().use { input.copyTo(it) } }

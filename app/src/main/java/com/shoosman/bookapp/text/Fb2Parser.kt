@@ -1,7 +1,7 @@
 package com.shoosman.bookapp.text
 
-import android.util.Base64
-import android.util.Xml
+import java.util.Base64
+import org.xmlpull.v1.XmlPullParserFactory
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
 
@@ -11,7 +11,7 @@ object Fb2Parser {
     private val paragraphTags = setOf("p", "v", "subtitle", "text-author")
 
     fun parse(input: InputStream): ParsedBook {
-        val parser = Xml.newPullParser()
+        val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         runCatching { parser.setFeature("http://xmlpull.org/v1/doc/features.html#relaxed", true) }
         parser.setInput(input, null)
@@ -131,7 +131,7 @@ object Fb2Parser {
                                 if (sb != null) {
                                     binarySb = null
                                     coverBytes = runCatching {
-                                        Base64.decode(sb.toString().replace(Regex("\\s"), ""), Base64.DEFAULT)
+                                        Base64.getDecoder().decode(sb.toString().replace(Regex("\\s"), ""))
                                     }.getOrNull()
                                 }
                             }
