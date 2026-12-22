@@ -20,7 +20,8 @@ object SeriesGuess {
     }
 
     private val bookOrVolume = Regex(
-        """^(.+?)[.,:!?]?\s*\(?\s*(?<![\p{L}\p{N}])(?i:книга|том|кн\.|т\.)\s*(\d+|[IVXivx]+|\p{L}+)(?![\p{L}\p{N}])(?:[.:)]\s*(?:Часть\s+(\d+))?.*)?$""",
+        """^(.+?)[.,:!?]?\s*\(?\s*(?<![\p{L}\p{N}])(?:книга|том|кн\.|т\.)\s*(\d+|[IVXivx]+|\p{L}+)(?![\p{L}\p{N}])(?:[.:)]\s*(?:Часть\s+(\d+))?.*)?$""",
+        RegexOption.IGNORE_CASE,
     )
     private val partOnly = Regex("""^(.+?)[.,:]?\s*Часть\s+(\d+)$""")
     private val trailingNumber = Regex("""^(.+?)\s*(?:[-–—]\s*|\s)(\d{1,2}|[IVX]{1,4})$""")
