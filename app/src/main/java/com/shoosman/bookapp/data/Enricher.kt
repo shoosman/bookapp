@@ -108,7 +108,9 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
                 if (now.uid != before.uid || now.title != before.title || now.author != before.author ||
                     now.sourceUrl != before.sourceUrl || now.series != before.series || now.seriesIndex != before.seriesIndex)
                     return@updateMetadata now
-                now.fillMissing(art, series).also { expected = it }
+                val filled = now.fillMissing(art, series)
+                expected = if (repo.detached(now)) filled.copy(series = "", seriesIndex = 0f) else filled
+                expected
             }
             changed = changed || saved
         }
@@ -189,7 +191,8 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
     /** Добавить недостающие тома в «Хочу прочитать». Возвращает, сколько добавлено. */
     suspend fun addMissingVolumes(bookId: Long, vols: List<Volume>): Int = withContext(Dispatchers.IO) {
         val b = repo.dao.get(bookId) ?: return@withContext 0
-        val series = b.series.ifBlank { vols.firstOrNull()?.art?.seriesName.orEmpty() }
+        val series = repo.seriesIndex(repo.dao.allForSyncBlocking())[b]?.name
+            ?: b.series.ifBlank { vols.firstOrNull()?.art?.seriesName.orEmpty() }
         var added = 0
         for (v in vols) {
             if (v.ownedId != null) continue

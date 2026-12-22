@@ -36,6 +36,19 @@ jobs:
           CHTETS_CHECK_LITRES: '1'
         run: bash gradlew :app:testDebugUnitTest --console=plain --tests '*.LitresMetadataTest.liveWhenEnabled' --tests '*.SeriesIndexTest.liveAuthorWhenEnabled' --info
 
+      - name: Verify public catalog format
+        if: github.ref != 'refs/heads/main'
+        run: |
+          python3 - <<'PY'
+          import urllib.request,json
+          url='https://api.author.today/swagger/v1/swagger.json'
+          try:
+            api=json.load(urllib.request.urlopen(url,timeout=10))
+            print("Public metadata API", [k for k in api.get("paths",{}) if 'search' in k.lower() or 'details' in k.lower() or 'genre' in k.lower()])
+          except Exception as e:
+            print("Public metadata schema:", str(e)[:80])
+          PY
+
       - name: Build release APK
         run: |
           chmod +x gradlew

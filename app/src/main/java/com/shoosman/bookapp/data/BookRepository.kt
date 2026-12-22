@@ -61,6 +61,15 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
     internal fun seriesIndex(books: List<BookEntity>): SeriesIndex =
         SeriesIndex(books, groupOverrides.all.mapValues { it.value.toString() })
 
+    internal fun detached(book: BookEntity) = book.series.isBlank() && groupOverrides.getString(book.uid, null) == "!"
+
+    internal suspend fun detachSeries(id: Long) {
+        updateMetadata(id) { book ->
+            groupOverrides.edit().putString(book.uid, "!").apply()
+            book.copy(series = "", seriesIndex = 0f, metaUpdatedAt = System.currentTimeMillis())
+        }
+    }
+
     internal suspend fun assignSeries(id: Long, name: String, number: Float, selected: BookCycle?) {
         require(name.isNotBlank() && number.isFinite() && number >= 0f)
         updateMetadata(id) { book ->

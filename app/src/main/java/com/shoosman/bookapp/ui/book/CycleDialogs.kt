@@ -27,6 +27,7 @@ internal fun CycleEditor(book: BookEntity, index: SeriesIndex, dismiss: () -> Un
     var ordinal by remember(book.id) { mutableStateOf(if (display.seriesIndex > 0) SeriesGuess.format(display.seriesIndex) else "") }
     var filter by remember(book.id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     val number = ordinal.replace(',', '.').toFloatOrNull()
     val valid = ordinal.isBlank() || (number != null && number.isFinite() && number > 0)
@@ -47,11 +48,16 @@ internal fun CycleEditor(book: BookEntity, index: SeriesIndex, dismiss: () -> Un
                 item {
                     Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(name, { name = it; selected = null }, label = { Text("Название цикла") },
+                        OutlinedTextField(name, { name = it; selected = null; remove = false }, label = { Text("Название цикла") },
                             singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(ordinal, { ordinal = it }, label = { Text("Том") }, isError = !valid,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true, modifier = Modifier.width(78.dp))
+                    }
+                    if (current != null) {
+                        TextButton(onClick = { remove = !remove }) {
+                            Text(if (remove) "Отменить исключение" else "Убрать из цикла")
+                        }
                     }
                     if (!valid) Text("Укажи положительный номер или оставь поле пустым.", color = MaterialTheme.colorScheme.error)
                     if (conflict != null) Text("Этот номер уже занят книгой «${conflict.title}». Обе записи сохранятся.",
@@ -64,7 +70,7 @@ internal fun CycleEditor(book: BookEntity, index: SeriesIndex, dismiss: () -> Un
                     val active = cycle.key == target?.key
                     Surface(shape = MaterialTheme.shapes.medium, color = if (active) MaterialTheme.colorScheme.primaryContainer
                         else androidx.compose.ui.graphics.Color.Transparent) {
-                        Column(Modifier.fillMaxWidth().clickable { selected = cycle.key; name = cycle.name }.padding(12.dp)) {
+                        Column(Modifier.fillMaxWidth().clickable { selected = cycle.key; name = cycle.name; remove = false }.padding(12.dp)) {
                             Text(cycle.name, style = MaterialTheme.typography.titleSmall)
                             Text(listOf(cycle.author, "Томов — ${cycle.rows.size}").filter { it.isNotBlank() }.joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall)
@@ -74,11 +80,12 @@ internal fun CycleEditor(book: BookEntity, index: SeriesIndex, dismiss: () -> Un
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && BookSearch.normalize(name).isNotBlank() && valid, onClick = {
+            TextButton(enabled = !busy && (remove || BookSearch.normalize(name).isNotBlank() && valid), onClick = {
                 busy = true
                 scope.launch {
                     try {
-                        App.instance.repo.assignSeries(book.id, name, number ?: 0f, target)
+                        if (remove) App.instance.repo.detachSeries(book.id)
+                        else App.instance.repo.assignSeries(book.id, name, number ?: 0f, target)
                         dismiss()
                     } catch (e: CancellationException) {
                         throw e
@@ -88,7 +95,7 @@ internal fun CycleEditor(book: BookEntity, index: SeriesIndex, dismiss: () -> Un
                         busy = false
                     }
                 }
-            }) { Text("Сохранить") }
+            }) { Text(if (remove) "Исключить" else "Сохранить") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Отмена") } },
     )

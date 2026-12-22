@@ -10,6 +10,8 @@ internal class VolumeRow(val copies: List<BookEntity>) {
 
 internal class BookCycle(val key: String, val name: String, val author: String, val books: List<BookEntity>) {
     val rows by lazy { volumeRows(books) }
+    val searchNames = if (BookSearch.normalize(name) == "это мы не проходили" && authorKey(author) == "дмитрий ра")
+        "$name Имбанутый" else name
 }
 
 /** У разных частей может быть одинаковый номер. Объединяем только совпадающие названия. */
@@ -49,12 +51,13 @@ internal class SeriesIndex(source: List<BookEntity>, pins: Map<String, String> =
         class Candidate(val book: BookEntity, val name: String, val index: Float, val author: String) {
             val series = BookSearch.normalize(name)
         }
-        val candidates = source.filterNot { it.deleted }.map { book ->
+        val candidates = source.filterNot { it.deleted || (it.series.isBlank() && pins[it.uid] == "!") }.map { book ->
             val g = if (book.series.isBlank() || book.seriesIndex <= 0f) SeriesGuess.guess(book.title) else null
             val name = book.series.ifBlank { g?.series.orEmpty() }
             val key = BookSearch.normalize(name)
             val index = when {
                 book.seriesIndex > 0f -> book.seriesIndex
+                pins[book.uid]?.startsWith("$key|") == true -> 0f
                 g != null && BookSearch.normalize(g.series) == key -> g.index
                 else -> 0f
             }
@@ -80,7 +83,7 @@ internal class SeriesIndex(source: List<BookEntity>, pins: Map<String, String> =
             val known = authors[series].orEmpty()
             val author = c.author.ifBlank { known.singleOrNull().orEmpty() }
             if (c.series.isBlank() && (author.isBlank() || author !in known)) continue
-            val number = if (c.index == 0f && BookSearch.normalize(book.title) == series) 1f else c.index
+            val number = if (c.index == 0f && BookSearch.normalize(book.title) == series && pins[book.uid] == null) 1f else c.index
             val displayed = if (book.series == name && book.seriesIndex == number) book
                 else book.copy(series = name, seriesIndex = number)
             groups.getOrPut("$series|$author") { ArrayList() }.add(displayed)

@@ -4,7 +4,6 @@ import com.shoosman.bookapp.ErrorText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,7 +36,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.shoosman.bookapp.data.SeriesIndex
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -154,6 +164,14 @@ fun BookScreen(
     }
 
     val b = book
+    val library by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    val index = remember(library) { repo.seriesIndex(library) }
+    var showSeries by remember(bookId) { mutableStateOf(false) }
+    var editCycle by remember(bookId) { mutableStateOf(false) }
+    if (b != null && showSeries) SeriesSheet(index.display(b), index,
+        onDismiss = { showSeries = false },
+        onEdit = { showSeries = false; editCycle = true },
+        onOpen = { id -> showSeries = false; if (id != b.id) onOpenOther(id) })
     val lookups by app.enricher.looking.collectAsStateWithLifecycle()
     var confetti by remember { mutableStateOf(0) }
     com.shoosman.bookapp.ui.common.Confetti(confetti)
@@ -161,6 +179,7 @@ fun BookScreen(
         topBar = {
             TopAppBar(
                 title = {},
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
                 },
@@ -177,43 +196,114 @@ fun BookScreen(
             modifier = Modifier.padding(padding),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 40.dp),
         ) {
-            item { Header(b, tracks.size) }
-            if (b.coverPath == null || b.annotation.isBlank() || b.genres.isBlank() || b.author.isBlank()) {
-                item {
-                    val looking = bookId in lookups
-                    var feedback by remember(bookId) { mutableStateOf<String?>(null) }
-                    TextButton(
-                        enabled = !looking,
-                        onClick = {
-                            feedback = null
-                            scope.launch {
-                                try {
-                                    val updated = app.enricher.enrichOne(bookId)
-                                    feedback = when {
-                                        updated -> null
-                                        b.coverPath == null -> app.enricher.coverStatus(b.uid)?.message
-                                        else -> "Не нашлось новых данных. Попробуйте позже или уточните название и автора."
-                                    }
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    feedback = ErrorText.ru(e, "Не удалось получить данные книги")
-                                }
+            item {
+                val shown = index.display(b)
+                Header(shown) {
+                    if (shown.series.isBlank()) editCycle = true else showSeries = true
+                }
+            }
+            item { Column {
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+                if (!b.hasText && !b.hasAudio) {
+                    Text(
+                        "Файлы можно добавить в разделе «Файлы книги».",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
+                }
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (b.hasText) {
+                        Button(onClick = { onRead(-1) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (b.readPos > 0) "Читать · ${(b.textProgress * 100).toInt()}%" else "Читать")
+                        }
+                    }
+                    if (b.hasAudio) {
+                        val listenLabel = if (b.audioGlobalMs > 0) "Слушать · ${(b.audioProgress * 100).toInt()}%" else "Слушать"
+                        if (b.hasText) {
+                            FilledTonalButton(onClick = { onListen(-1L) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Headphones, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(listenLabel)
                             }
-                        },
-                    ) { Text(if (looking) "Ищу данные книги…" else "Дополнить данные книги") }
-                    feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        } else {
+                            Button(onClick = { onListen(-1L) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Filled.Headphones, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(listenLabel)
+                            }
+                        }
+                    }
+                }
+            } }
+
+            item {
+                var menu by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box {
+                        OutlinedButton(onClick = { menu = true }, shape = RoundedCornerShape(12.dp)) {
+                            Text(BookStatus.label(b.status))
+                            Icon(Icons.Filled.ArrowDropDown, "Сменить полку")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            BookStatus.ordered.forEach { status ->
+                                DropdownMenuItem(text = { Text(BookStatus.label(status)) }, onClick = {
+                                    menu = false
+                                    if (status == BookStatus.FINISHED && b.status != status && settings.confetti) confetti++
+                                    scope.launch { repo.setStatus(bookId, status) }
+                                })
+                            }
+                        }
+                    }
+                    if (b.genreList.isNotEmpty()) Text(b.genreList.joinToString(" · "), fontSize = 13.sp,
+                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 10.dp))
                 }
             }
 
-            // Аннотация — сразу под обложкой
+            if (b.coverPath == null || b.annotation.isBlank() || b.genres.isBlank() || b.author.isBlank() || b.series.isBlank() || b.seriesIndex <= 0f) {
+                item {
+                    val looking = bookId in lookups
+                    var feedback by remember(bookId) { mutableStateOf<String?>(null) }
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        TextButton(
+                            enabled = !looking,
+                            onClick = {
+                                feedback = null
+                                scope.launch {
+                                    try {
+                                        val updated = app.enricher.enrichOne(bookId)
+                                        feedback = when {
+                                            updated -> null
+                                            b.coverPath == null -> app.enricher.coverStatus(b.uid)?.message
+                                            else -> "Не нашлось новых данных. Попробуйте позже или уточните название и автора."
+                                        }
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        feedback = ErrorText.ru(e, "Не удалось получить данные книги")
+                                    }
+                                }
+                            },
+                        ) { Text(if (looking) "ЛитРес и Author.Today…" else "Дополнить данные книги") }
+                        feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+            }
+
+            // Аннотация после основных действий с книгой.
             if (b.annotation.isNotBlank()) {
                 item {
-                    Column(Modifier.padding(top = 14.dp).clickable { annotationExpanded = !annotationExpanded }) {
+                    HorizontalDivider(Modifier.padding(top = 14.dp))
+                    Text("О книге", Modifier.padding(top = 14.dp), fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.padding(top = 8.dp).clickable { annotationExpanded = !annotationExpanded }) {
                         Text(
                             b.annotation,
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 15.sp, lineHeight = 23.sp,
                             maxLines = if (annotationExpanded) Int.MAX_VALUE else 6,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -225,80 +315,6 @@ fun BookScreen(
             }
 
             item { Column {
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
-                if (!b.hasText && !b.hasAudio) {
-                    Text(
-                        "У книги нет файлов — она хранится в вашем списке. Прикрепить текст или аудио можно ниже, в «Файлах книги».",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 16.dp),
-                    )
-                }
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (b.hasText) {
-                        Button(onClick = { onRead(-1) }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (b.readPos > 0) "Читать · ${(b.textProgress * 100).toInt()}%" else "Читать")
-                        }
-                    }
-                    if (b.hasAudio) {
-                        val listenLabel = if (b.audioGlobalMs > 0) "Слушать · ${(b.audioProgress * 100).toInt()}%" else "Слушать"
-                        if (b.hasText) {
-                            FilledTonalButton(onClick = { onListen(-1L) }, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.Headphones, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(listenLabel)
-                            }
-                        } else {
-                            Button(onClick = { onListen(-1L) }, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Filled.Headphones, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(listenLabel)
-                            }
-                        }
-                    }
-                }
-            } }
-
-            if (b.series.isNotBlank() || b.genres.isNotBlank()) {
-                item {
-                    var showSeries by remember { mutableStateOf(false) }
-                    Column {
-                        if (b.genreList.isNotEmpty()) {
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()).padding(top = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                b.genreList.forEach { g ->
-                                    androidx.compose.material3.SuggestionChip(onClick = {}, label = { Text(g) })
-                                }
-                            }
-                        }
-                        if (b.series.isNotBlank()) {
-                            OutlinedButton(onClick = { showSeries = true }, modifier = Modifier.padding(top = 8.dp)) {
-                                Text("Книги цикла «${b.series}»", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (showSeries) SeriesSheet(b, onDismiss = { showSeries = false }, onOpen = { id -> showSeries = false; onOpenOther(id) })
-                }
-            }
-
-            item { Column {
-                SectionTitle("Полка")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BookStatus.ordered.forEach { s ->
-                        FilterChip(
-                            selected = b.status == s,
-                            onClick = {
-                                if (s == BookStatus.FINISHED && b.status != BookStatus.FINISHED && settings.confetti) confetti++
-                                scope.launch { repo.setStatus(bookId, s) }
-                            },
-                            label = { Text(BookStatus.label(s)) },
-                        )
-                    }
-                }
                 SectionTitle("Моя оценка")
                 Row(Modifier.padding(start = 0.dp)) {
                     for (i in 1..5) {
@@ -498,8 +514,6 @@ fun BookScreen(
         var author by remember { mutableStateOf(b.author) }
         var url by remember { mutableStateOf(b.sourceUrl) }
         var annotation by remember { mutableStateOf(b.annotation) }
-        var series by remember { mutableStateOf(b.series) }
-        var seriesNo by remember { mutableStateOf(if (b.seriesIndex > 0f) SeriesGuess.format(b.seriesIndex) else "") }
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text("О книге") },
@@ -510,18 +524,8 @@ fun BookScreen(
                 ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Название") })
                     OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("Автор") })
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = series, onValueChange = { series = it },
-                            label = { Text("Цикл") }, singleLine = true, modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = seriesNo, onValueChange = { seriesNo = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
-                            label = { Text("№") }, singleLine = true, modifier = Modifier.width(72.dp),
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
-                            ),
-                        )
+                    TextButton(onClick = { editCycle = true }) {
+                        Text(index[b]?.let { "Изменить цикл «${it.name}»" } ?: "Добавить в цикл")
                     }
                     OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Ссылка") }, singleLine = true)
                     OutlinedTextField(value = annotation, onValueChange = { annotation = it }, label = { Text("Аннотация") }, maxLines = 6)
@@ -533,7 +537,7 @@ fun BookScreen(
                     scope.launch {
                         repo.updateInfo(
                             bookId, title, author, url, annotation,
-                            series, seriesNo.replace(',', '.').toFloatOrNull() ?: 0f,
+                            b.series, b.seriesIndex,
                         )
                     }
                 }) { Text("Сохранить") }
@@ -541,6 +545,8 @@ fun BookScreen(
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Отмена") } },
         )
     }
+
+    if (b != null && editCycle) CycleEditor(b, index) { editCycle = false }
 
     if (editingNotes && b != null) {
         var text by remember { mutableStateOf(b.notes) }
@@ -601,40 +607,18 @@ fun BookScreen(
 }
 
 @Composable
-private fun Header(b: BookEntity, trackCount: Int) {
-    Row(Modifier.padding(top = 8.dp)) {
-        Cover(b.title, b.author, b.coverPath, Modifier.size(110.dp, 160.dp))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(b.title, style = MaterialTheme.typography.headlineSmall)
-            if (b.author.isNotBlank()) {
-                Text(
-                    b.author,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            if (b.series.isNotBlank()) {
-                Text(
-                    b.series + if (b.seriesIndex > 0f) " · книга ${SeriesGuess.format(b.seriesIndex)}" else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            if (b.hasText) {
-                Text("📖 ${b.textFormat}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (b.hasAudio) {
-                Text(
-                    "🎧 ${fmtDuration(b.audioTotalMs)} · $trackCount ${plural(trackCount, "файл", "файла", "файлов")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+private fun Header(b: BookEntity, openCycle: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Cover(b.title, b.author, b.coverPath, Modifier.size(132.dp, 189.dp))
+        TextButton(onClick = openCycle) {
+            Text(if (b.series.isBlank()) "Добавить в цикл" else b.series +
+                if (b.seriesIndex > 0) " · № ${SeriesGuess.format(b.seriesIndex)}" else "",
+                textAlign = TextAlign.Center)
         }
+        Text(b.title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+            fontSize = 27.sp, lineHeight = 32.sp, textAlign = TextAlign.Center)
+        if (b.author.isNotBlank()) Text(b.author, textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -653,12 +637,12 @@ private fun DateChip(label: String, date: Long, onClick: () -> Unit) {
 /** Тома цикла: что уже есть в библиотеке и чего не хватает (по данным Литреса). */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun SeriesSheet(b: BookEntity, onDismiss: () -> Unit, onOpen: (Long) -> Unit) {
+private fun SeriesSheet(b: BookEntity, index: SeriesIndex, onDismiss: () -> Unit, onEdit: () -> Unit, onOpen: (Long) -> Unit) {
     val app = App.instance
     val scope = rememberCoroutineScope()
-    val books by app.repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
-    val mine = books.filter { it.series == b.series }
-        .sortedWith(compareBy({ if (it.seriesIndex > 0f) it.seriesIndex else Float.MAX_VALUE }, { it.title }))
+    val mine = index[b]?.rows.orEmpty()
+    var versions by remember { mutableStateOf<List<BookEntity>?>(null) }
+    versions?.let { EditionsDialog(it, { versions = null }, onOpen) }
     var vols by remember { mutableStateOf<List<com.shoosman.bookapp.data.Enricher.Volume>?>(null) }
     var loaded by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
@@ -670,9 +654,11 @@ private fun SeriesSheet(b: BookEntity, onDismiss: () -> Unit, onOpen: (Long) -> 
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
             Text(b.series, style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = onEdit) { Text("Изменить цикл или номер тома") }
             Text("В библиотеке: ${mine.size}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            mine.forEach { m ->
+            mine.forEach { row ->
+                val m = row.book
                 Row(
                     Modifier.fillMaxWidth().clickable { onOpen(m.id) }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -685,6 +671,9 @@ private fun SeriesSheet(b: BookEntity, onDismiss: () -> Unit, onOpen: (Long) -> 
                     Column(Modifier.weight(1f)) {
                         Text(m.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(BookStatus.label(m.status), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (row.copies.size > 1) TextButton(onClick = { versions = row.copies }) {
+                        Text("Версии · ${row.copies.size}")
                     }
                 }
             }

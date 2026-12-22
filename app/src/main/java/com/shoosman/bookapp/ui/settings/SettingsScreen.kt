@@ -324,7 +324,7 @@ private fun CoversSection() {
         )
     } else {
         Text(
-            "Без обложки: $missingCovers, без жанров: $missingGenres. Чтец найдёт на Литресе обложки, жанры, циклы с номерами томов и аннотации, обложки — ещё и на Author.Today.",
+            "Без обложки: $missingCovers, без жанров: $missingGenres. Чтец дополнит описания, жанры, обложки и номера томов с ЛитРеса и Author.Today. Для обложек также проверит Фантлаб.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

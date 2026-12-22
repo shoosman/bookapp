@@ -31,6 +31,7 @@ class SeriesIndexTest {
         val cycle = SeriesIndex(listOf(one, two, extra), mapOf(extra.uid to key))[two]!!
         assertEquals(listOf(1f, 2f, 3f), cycle.rows.map { it.book.seriesIndex })
         assertEquals("", one.series)
+        assertNull(SeriesIndex(listOf(one, two), mapOf(two.uid to "!"))[two])
     }
 
     @Test fun differentTitlesInOneSeries() {
@@ -62,8 +63,17 @@ class SeriesIndexTest {
     @Test fun liveAuthorWhenEnabled() {
         if (System.getenv("CHTETS_CHECK_LITRES") != "1") return
         val b = book(1, "Баганутый. Том 5", author = "Дмитрий Ра")
+        val urls = listOf("https://author.today/work/142648", "https://author.today/search?category=works&q=" + java.net.URLEncoder.encode(b.title, "UTF-8"))
+        for (url in urls) {
+            val doc = Jsoup.connect(url).userAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
+                .timeout(15000).get()
+            val art = AuthorTodayMeta.parse(doc)
+            println("AT markup: page=${doc.title().take(100)} h1=${doc.selectFirst("h1")?.text()?.take(100)} author=${art?.authors?.take(100)} series=${art?.seriesName} annotation=${art?.annotation?.length} genres=${art?.genres?.size} matches=${AuthorTodayMeta.candidates(doc, b.title).size}")
+            println("AT selectors: " + doc.select("a[href*=/work/series/],a[href*=/u/],a[href*=/work/genre/],a[href*=/work/142648]").take(10).map { it.attr("href").substringBefore('?').take(50) + " " + it.parent()?.className() })
+        }
         fun verify(art: LitresMeta.Art?, method: String) {
             check(art != null) { "$method no match" }
+            println("Author.Today $method annotation=${art.annotation.length} genres=${art.genres.size} cover=${art.coverUrl.isNotBlank()} order=${art.seriesOrder}")
             check(art.annotation.isNotBlank() && art.seriesOrder == 5f &&
                 BookSearch.normalize(art.seriesName) == "это мы не проходили") {
                 "$method annotation=${art.annotation.length} author=${art.authors} series=${art.seriesName} #${art.seriesOrder}"

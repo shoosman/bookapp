@@ -1,6 +1,9 @@
 package com.shoosman.bookapp.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,15 +58,20 @@ fun Cover(title: String, author: String, coverPath: String?, modifier: Modifier 
             modifier = modifier.clip(shape),
         )
     } else {
-        val colors = listOf(0xFF2E6B5E, 0xFF8A5A2B, 0xFF5B4B8A, 0xFF8A3B4B, 0xFF3B5E8A, 0xFF6B7A2E)
+        val colors = listOf(0xFF773655, 0xFF28605D, 0xFF485384, 0xFF985437, 0xFF4B4472)
         val bg = Color(colors[Math.floorMod(title.hashCode(), colors.size)])
-        Box(modifier.clip(shape).background(bg).padding(6.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(modifier.clip(shape).background(Brush.linearGradient(listOf(bg, bg.copy(alpha = .8f)))),
+            contentAlignment = Alignment.Center) {
+            val small = maxWidth <= 70.dp
+            Box(Modifier.align(Alignment.CenterStart).padding(start = maxWidth / 10f)
+                .width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = .28f)))
             Text(
-                title,
+                if (small) title.take(1) else title,
+                modifier = Modifier.padding(horizontal = maxWidth / 7f),
                 color = Color.White,
                 fontFamily = FontFamily.Serif,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
+                fontSize = if (small || maxWidth >= 120.dp) 17.sp else 13.sp,
+                lineHeight = if (small || maxWidth >= 120.dp) 21.sp else 16.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,

@@ -23,7 +23,6 @@ import com.shoosman.bookapp.data.SeriesIndex
 import com.shoosman.bookapp.data.VolumeRow
 import com.shoosman.bookapp.data.volumeRows
 import com.shoosman.bookapp.ui.book.EditionsDialog
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,16 +47,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.Tune
@@ -67,8 +63,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -162,7 +156,7 @@ fun LibraryTab(
     val index = remember(all) { repo.seriesIndex(all) }
     val distinct = remember(all, index) { index.representatives(all) }
     val counts = remember(distinct) { BookStatus.ordered.associateWith { status -> distinct.count { it.status == status } } }
-    val downloadedCount = remember(all) { all.count { it.hasText || it.hasAudio } }
+    val downloadedCount = remember(distinct) { distinct.count { it.hasText || it.hasAudio } }
     val palette = MaterialTheme.colorScheme
     val genres = remember(all) {
         all.flatMap { it.genreList }.groupingBy { it }.eachCount()
@@ -261,7 +255,7 @@ fun LibraryTab(
                 .filter { !downloadedOnly || it.hasText || it.hasAudio }
                 .filter { genre.isEmpty() || genre in it.genreList }
                 .filter {
-                    BookSearch.matches(q, it.title, it.author, it.series, index[it]?.name.orEmpty(), it.genres)
+                    BookSearch.matches(q, it.title, it.author, it.series, index[it]?.searchNames.orEmpty(), it.genres)
                 }
                 .toList()
                 .let { list ->

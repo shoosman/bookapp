@@ -28,7 +28,7 @@ class Accent(
 )
 
 val accents = listOf(
-    Accent("pink", "Розовый", Color(0xFFC4266F), Color(0xFFFFD9E7), Color(0xFF3E0020), Color(0xFFFF8CBF), Color(0xFF5E0032), Color(0xFF7D1C4C), Color(0xFFFFD9E7)),
+    Accent("pink", "Розовый", Color(0xFFBB235F), Color(0xFFFFE2EC), Color(0xFF79103A), Color(0xFFFF93B8), Color(0xFF5E0032), Color(0xFF552338), Color(0xFFFFD7E6)),
     Accent("raspberry", "Малиновый", Color(0xFFB0124D), Color(0xFFFFD9DF), Color(0xFF400014), Color(0xFFFFB1C0), Color(0xFF66002A), Color(0xFF8E1D44), Color(0xFFFFD9DF)),
     Accent("lilac", "Сиреневый", Color(0xFF7A4FC9), Color(0xFFEBDDFF), Color(0xFF25005A), Color(0xFFD3BBFF), Color(0xFF3F1D8A), Color(0xFF5A35A8), Color(0xFFEBDDFF)),
     Accent("lavender", "Лавандовый", Color(0xFF5B5BD6), Color(0xFFE1E0FF), Color(0xFF0F0B6B), Color(0xFFC0C1FF), Color(0xFF1F1F94), Color(0xFF3E3EB8), Color(0xFFE1E0FF)),
@@ -45,12 +45,12 @@ private fun lightScheme(a: Accent) = lightColorScheme(
     primaryContainer = a.lightContainer, onPrimaryContainer = a.lightOnContainer,
     secondary = a.light, secondaryContainer = a.lightContainer, onSecondaryContainer = a.lightOnContainer,
     tertiary = a.light,
-    background = Color(0xFFFFFBFA), surface = Color(0xFFFFFBFA),
-    onBackground = Color(0xFF201A1C), onSurface = Color(0xFF201A1C),
-    surfaceVariant = Color(0xFFF2E6E9), onSurfaceVariant = Color(0xFF524448),
+    background = Color(0xFFFAF9F7), surface = Color.White,
+    onBackground = Color(0xFF25222A), onSurface = Color(0xFF25222A),
+    surfaceVariant = Color(0xFFF0EDEF), onSurfaceVariant = Color(0xFF524448),
     outline = Color(0xFF857377), outlineVariant = Color(0xFFD7C2C6),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFCF3F5),
-    surfaceContainer = Color(0xFFF7EDF0), surfaceContainerHigh = Color(0xFFF2E7EA), surfaceContainerHighest = Color(0xFFECE1E4),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF0EDEF), surfaceContainerHigh = Color(0xFFF2E7EA), surfaceContainerHighest = Color(0xFFECE1E4),
 )
 
 private fun sepiaScheme(a: Accent) = lightColorScheme(
@@ -70,10 +70,10 @@ private fun darkScheme(a: Accent, black: Boolean) = darkColorScheme(
     primaryContainer = a.darkContainer, onPrimaryContainer = a.darkOnContainer,
     secondary = a.dark, onSecondary = a.darkOn, secondaryContainer = a.darkContainer, onSecondaryContainer = a.darkOnContainer,
     tertiary = a.dark,
-    background = if (black) Color.Black else Color(0xFF141213),
-    surface = if (black) Color.Black else Color(0xFF141213),
-    onBackground = Color(0xFFEDE0E3), onSurface = Color(0xFFEDE0E3),
-    surfaceVariant = if (black) Color(0xFF1C1A1B) else Color(0xFF2D292A), onSurfaceVariant = Color(0xFFD2C2C6),
+    background = if (black) Color.Black else Color(0xFF1D1B20),
+    surface = if (black) Color.Black else Color(0xFF1D1B20),
+    onBackground = Color(0xFFFAF9F7), onSurface = Color(0xFFFAF9F7),
+    surfaceVariant = if (black) Color(0xFF1C1A1B) else Color(0xFF2B2830), onSurfaceVariant = Color(0xFFD2C2C6),
     outline = Color(0xFF9B8C90), outlineVariant = Color(0xFF4A4245),
     surfaceContainerLowest = if (black) Color.Black else Color(0xFF0F0D0E),
     surfaceContainerLow = if (black) Color(0xFF0B0A0A) else Color(0xFF1C1A1B),
