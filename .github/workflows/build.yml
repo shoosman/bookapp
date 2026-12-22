@@ -23,26 +23,13 @@ jobs:
               except Exception as e:
                   print("RESULT",str(e)[:80])
                   return ""
-          book=fetch("https://author.today/work/142648")
-          def structure(s):
-              s=re.sub(r'<(script|style)\b.*?</\1>', '',s,flags=re.S|re.I)
-              s=re.sub(r'\s+(?!(?:class|itemprop|id|href|src|name)=)[a-zA-Z:\-]+="[^"]*"', '',s)
-              s=re.sub(r'(src|href)="([^"?]*)[^"]*" ',lambda m:m.group(1)+'="'+m.group(2)[:48]+'" ',s)
-              s=re.sub(r'\s+',' ',s)
-              return re.sub('>([^<]{40,})<',lambda m:'>'+m.group(1)[:14]+'…<',s)
-          b=structure(book)
-          for word in ['<h1','/u/dmitryra','Создать мир','/work/series/','cm.author.today']:
-              i=b.lower().find(word.lower())
-              if i!=-1: print('BOOK',b[max(0,i-120):i+250])
-          for term,category in [('Баганутый. Том 5',True),('Баганутый',True),('Баганутый',False),('Гильдия Злодеев',True)]:
+          for term,category,target in [('Баганутый',False,'142648'),('Гильдия Злодеев',True,'206199'),('Баганутый. Том 5',False,'142648')]:
               url='https://author.today/search?'+('category=works&' if category else '')+'q='+urllib.parse.quote(term)
               data=fetch(url)
-              s=structure(data)
-              print('SEARCH',term,category, re.findall(r'href="/work/([0-9]+)',s)[:10])
-              i=s.find('<h1')
-              if i!=-1: print("SEARCH structure",s[i:i+480])
-          data=fetch("https://api.author.today/v1/work/142648/details")
-          if data.strip().startswith('{'):
-              item=json.loads(data)
-              print('API',list(item.keys())[:80])
+              s=re.sub(r'\s+',' ',data)
+              print("COUNT",term,s.count('/work/'+target))
+              i=s.find('href="/work/'+target)
+              if i!=-1:
+                  sample=s[i-145:i+740]
+                  print("LINK",re.sub(r'(src|data-src|style)="[^"]*"', '',sample)[:780])
           PY
