@@ -22,10 +22,11 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "MainKt"
+        jvmArgs += listOf("-Djava.net.useSystemProxies=true")
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "Chtets"
-            packageVersion = "1.0.1"
+            packageVersion = "1.0.2"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.charsets", "java.prefs", "jdk.unsupported")
             macOS {
                 bundleID = "com.shoosman.chtets"
@@ -74,5 +75,12 @@ if (System.getProperty("os.name").startsWith("Mac")) {
         from(player) {
             into(if (System.getProperty("os.arch") == "aarch64") "darwin-aarch64" else "darwin-x86-64")
         }
+    }
+}
+
+tasks.test {
+    if (System.getenv("CHTETS_CHECK_CATALOG") == "1") {
+        filter.includeTestsMatching("CatalogSearchTest.liveSearchWhenEnabled")
+        testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     }
 }

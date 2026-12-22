@@ -60,7 +60,10 @@ fun Catalog(s: State) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(emptyList<OpdsEntry>()) }
     var status by remember { mutableStateOf("") }
-    LaunchedEffect(query) {
+    var retry by remember { mutableStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(query, retry) {
+        failed = false
         results = emptyList()
         status = ""
         if (query.trim().length < 2) return@LaunchedEffect
@@ -70,7 +73,10 @@ fun Catalog(s: State) {
             results = Opds.searchBooks(Opds.presets.single(), query)
             status = if (results.isEmpty()) "Совпадений нет" else "Найдено · ${results.size}"
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { status = e.message ?: "Не удалось открыть каталог" }
+        catch (e: Exception) {
+            failed = true
+            status = e.message ?: "Не удалось открыть каталог"
+        }
     }
     Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("flibusta.is", fontWeight = FontWeight.Bold, fontSize = 26.sp)
@@ -78,6 +84,16 @@ fun Catalog(s: State) {
             shape = round, leadingIcon = { Icon(Icons.Default.Search, null) },
             placeholder = { Text("Название книги или автор") })
         Text(status, color = palette.onSurfaceVariant)
+        if (failed) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton({ retry++ }, shape = round) { Text("Повторить поиск") }
+                TextButton({
+                    runCatching {
+                        java.awt.Desktop.getDesktop().browse(java.net.URI(Opds.presets.single().url))
+                    }.onFailure { s.error = "Откройте https://flibusta.is/opds в браузере" }
+                }) { Text("Проверить каталог в браузере") }
+            }
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(results) { entry ->
                 Column(Modifier.fillMaxWidth().background(palette.surface, round).padding(18.dp),

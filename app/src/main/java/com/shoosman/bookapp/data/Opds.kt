@@ -13,6 +13,12 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.io.InterruptedIOException
+import java.io.IOException
+import javax.net.ssl.SSLException
 
 /** Запись каталога: раздел (куда можно зайти) или книга (только описание — без скачивания). */
 data class OpdsEntry(
@@ -89,7 +95,12 @@ object Opds {
      * Ищем по названию и автору. В Flibusta поиск автора выдаёт навигационные
      * записи, поэтому заходим в подходящие записи и забираем реальные книги.
      */
-    suspend fun searchBooks(c: OpdsCatalog, query: String): List<OpdsEntry> = supervisorScope {
+    suspend fun searchBooks(c: OpdsCatalog, query: String): List<OpdsEntry> =
+        searchBooks(c, query) { load(it) }
+
+    internal suspend fun searchBooks(
+        c: OpdsCatalog, query: String, load: suspend (String) -> OpdsFeed,
+    ): List<OpdsEntry> = supervisorScope {
         val t = searchTemplate(c)
         val q = query.trim()
         if (q.isEmpty()) return@supervisorScope emptyList()
@@ -101,50 +112,53 @@ object Opds {
             else -> listOf(searchUrl(t, q))
         }.distinct()
 
-        val successes = java.util.concurrent.atomic.AtomicInteger(0)
-        val results = urls.map { url ->
+        val attempts = urls.map { url ->
             async(Dispatchers.IO) {
                 try {
-                    val firstPage = load(url)
-                    successes.incrementAndGet()
-                    val entries = firstPage.entries.toMutableList()
-                    // Флибуста иногда отдаёт результаты поиска частями.
-                    firstPage.nextUrl?.takeIf { it != url }?.let { next ->
-                        try {
-                            entries.addAll(load(next).entries)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // Первая страница полезнее, чем пустая выдача.
-                        }
-                    }
-                    if (!c.isFlibustaLike || !url.contains("searchType=authors")) {
-                        entries.filter { it.isBook }
-                    } else {
-                        val matches = entries.filter { entry ->
-                            !entry.isBook && entry.navUrl != null && BookSearch.matches(q, entry.title)
-                        }.take(4)
-                        val direct = entries.filter { it.isBook }
-                        direct + matches.flatMap { entry ->
+                    val books = run {
+                        val firstPage = load(url)
+                        val entries = firstPage.entries.toMutableList()
+                        // Флибуста иногда отдаёт результаты поиска частями.
+                        firstPage.nextUrl?.takeIf { it != url }?.let { next ->
                             try {
-                                val authorsPage = load(entry.navUrl!!).entries
-                                authorsPage.filter { it.isBook }
+                                entries.addAll(load(next).entries)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                emptyList()
+                                // Первая страница полезнее, чем пустая выдача.
+                            }
+                        }
+                        if (!c.isFlibustaLike || !url.contains("searchType=authors")) {
+                            entries.filter { it.isBook }
+                        } else {
+                            val matches = entries.filter { entry ->
+                                !entry.isBook && entry.navUrl != null && BookSearch.matches(q, entry.title)
+                            }.take(4)
+                            val direct = entries.filter { it.isBook }
+                            direct + matches.flatMap { entry ->
+                                try {
+                                    val authorsPage = load(entry.navUrl!!).entries
+                                    authorsPage.filter { it.isBook }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
                             }
                         }
                     }
+                    Result.success(books)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
+                } catch (e: Exception) {
+                    Result.failure<List<OpdsEntry>>(e)
                 }
             }
-        }.awaitAll().flatten()
-        if (successes.get() == 0) {
-            error("Не удалось получить результаты поиска Флибусты. Проверьте доступ к flibusta.is.")
+        }.awaitAll()
+        val results = attempts.mapNotNull { it.getOrNull() }.flatten()
+        // The first request is the title search. An empty author response cannot rule out a title.
+        if (results.isEmpty()) attempts.first().exceptionOrNull()?.let { e ->
+            throw IOException(searchFailure(e), e)
         }
         // Несколько представлений одного произведения могут содержать разные
         // форматы. Не теряем MP3, если у FB2 и аудио одинаковый ID.
@@ -162,13 +176,26 @@ object Opds {
         merged.values.toList()
     }
 
+    private fun searchFailure(e: Throwable): String = when (e) {
+        is UnknownHostException -> "DNS не нашёл адрес flibusta.is. Проверьте подключение или смените сеть."
+        is NoRouteToHostException, is ConnectException -> "Нет соединения с flibusta.is. Проверьте доступ к сайту через эту сеть."
+        is InterruptedIOException -> "Сайт flibusta.is не ответил вовремя. Повторите поиск."
+        is SSLException -> "Не удалось установить защищённое соединение с flibusta.is. Проверьте дату и время на устройстве."
+        is IOException, is IllegalStateException -> e.message ?: "Нет ответа от flibusta.is."
+        else -> "Не удалось разобрать ответ flibusta.is (${e.javaClass.simpleName})."
+    }
+
     private fun fetch(url: String): String {
         val req = Request.Builder().url(url)
             .header("User-Agent", "Chtets/1.0 (OPDS)")
             .header("Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.5")
             .build()
         return client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) error("Каталог ответил ${r.code}. Проверьте доступ к flibusta.is.")
+            when (r.code) {
+                403, 451 -> error("Доступ к каталогу flibusta.is ограничен (HTTP ${r.code}).")
+                429 -> error("Слишком много запросов к flibusta.is (HTTP 429). Повторите поиск позже.")
+                !in 200..299 -> error("Каталог flibusta.is вернул ошибку HTTP ${r.code}.")
+            }
             r.body?.string().orEmpty()
         }
     }
@@ -176,7 +203,7 @@ object Opds {
     suspend fun load(url: String, forceRefresh: Boolean = false): OpdsFeed = withContext(Dispatchers.IO) {
         val xml = fetch(url)
         if (!xml.trimStart().startsWith("<?xml") && !xml.contains("<feed")) {
-            error("По этому адресу нет каталога OPDS. Проверьте доступ к flibusta.is.")
+            error("Вместо каталога OPDS получен другой ответ. Проверьте сайт в браузере.")
         }
         parse(xml, url)
     }

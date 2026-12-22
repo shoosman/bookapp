@@ -67,3 +67,9 @@ jobs:
           path: Chtets-macOS-*.dmg
           compression-level: 0
           if-no-files-found: error
+      - name: Check public OPDS search from macOS
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          CHTETS_CHECK_CATALOG: '1'
+        run: bash gradlew -p desktop test --console=plain --tests CatalogSearchTest.liveSearchWhenEnabled

@@ -23,3 +23,43 @@ class OpdsTest {
         assertTrue(feed.entries.single().related.isEmpty())
     }
 }
+
+class CatalogSearchTest {
+    private val catalog = Opds.presets.single()
+    private val empty = Opds.parse("<feed></feed>", catalog.url)
+
+    @Test fun distinguishesFailuresAndEmptyResults() = kotlinx.coroutines.runBlocking {
+        val cases = listOf(
+            java.net.UnknownHostException() to "DNS",
+            java.net.SocketTimeoutException() to "вовремя",
+            javax.net.ssl.SSLHandshakeException("handshake") to "защищённое",
+            IllegalStateException("HTTP 403") to "HTTP 403"
+        )
+        for ((failure, reason) in cases) {
+            val thrown = assertFailsWith<java.io.IOException> {
+                Opds.searchBooks(catalog, "Имя книги") { url ->
+                    if ("searchType=authors" in url) empty else throw failure
+                }
+            }
+            assertSame(failure, thrown.cause)
+            assertContains(thrown.message.orEmpty(), reason)
+        }
+        assertTrue(Opds.searchBooks(catalog, "Имя книги") { empty }.isEmpty())
+    }
+
+    @Test fun retainsResultsWhenAuthorSearchFails() = kotlinx.coroutines.runBlocking {
+        val feed = Opds.parse("<feed><entry><title>Тест</title><author><name>Автор</name></author></entry></feed>", catalog.url)
+        val results = Opds.searchBooks(catalog, "Тест") { url ->
+            if ("searchType=authors" in url) throw java.net.SocketTimeoutException()
+            feed
+        }
+        assertEquals("Тест", results.single().title)
+    }
+
+    @Test fun liveSearchWhenEnabled() {
+        if (System.getenv("CHTETS_CHECK_CATALOG") != "1") return
+        val results = kotlinx.coroutines.runBlocking { Opds.searchBooks(catalog, "Капитанская дочка") }
+        check(results.isNotEmpty()) { "Пустая выдача OPDS" }
+        println("OPDS search returned ${results.size} books")
+    }
+}
