@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shoosman.bookapp.data.AppSettings
@@ -97,10 +99,6 @@ fun PagedBody(
     val resolver = LocalFontFamilyResolver.current
     val direction = LocalLayoutDirection.current
     val bars = WindowInsets.systemBars.asPaddingValues()
-    // Подпись главы снизу — отдельная область. Увеличиваем резерв при
-    // крупном шрифте и интервале, чтобы последняя строка не обрезалась.
-    val footerClearance = (settings.fontSize * settings.lineHeight + 32f).dp +
-        (if (searchNavigationVisible) 56.dp else 0.dp)
     val scope = rememberCoroutineScope()
 
     val tapCenter by rememberUpdatedState(onTapCenter)
@@ -113,14 +111,16 @@ fun PagedBody(
     var anchorChar by remember { mutableIntStateOf(initialChar) }
     var gestureOrigin by remember { mutableStateOf(Offset.Zero) }
 
-    Box(Modifier.fillMaxSize()) {
+    // Сначала измеряем подпись, затем отдаём оставшуюся высоту странице.
+    Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(
             Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .padding(
                     start = 22.dp, end = 22.dp,
                     top = bars.calculateTopPadding() + 20.dp,
-                    bottom = bars.calculateBottomPadding() + footerClearance,
+                    bottom = if (searchNavigationVisible) 56.dp else 0.dp,
                 ),
         ) {
             val widthPx = constraints.maxWidth
@@ -328,29 +328,39 @@ fun PagedBody(
             }
         }
 
-        // Подвал страницы: глава и номер страницы.
-        Row(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(start = 22.dp, end = 22.dp, bottom = bars.calculateBottomPadding() + 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                chapterTitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                "${(anchorChar * 100L / c.totalChars.coerceAtLeast(1)).toInt()}%",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        PageFooter(
+            chapterTitle = chapterTitle,
+            percent = (anchorChar * 100L / c.totalChars.coerceAtLeast(1)).toInt(),
+            systemBottom = bars.calculateBottomPadding(),
+        )
+    }
+}
+
+@Composable
+internal fun PageFooter(chapterTitle: String, percent: Int, systemBottom: Dp) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 22.dp, end = 22.dp, bottom = systemBottom + 8.dp)
+            .heightIn(min = 24.dp)
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            chapterTitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            "$percent%",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 

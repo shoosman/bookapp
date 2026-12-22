@@ -2,6 +2,12 @@ package com.shoosman.bookapp.ui.reader
 
 import android.view.View.MeasureSpec
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +60,35 @@ class PaginatorTest {
         assertEquals(start, pageBoundary(text, start, start + 2))
         assertEquals(start + 5, pageBoundary(text, 0, start + 5))
         assertEquals(2, pageBoundary("… Бо\u00ADлее", 0, 5))
+    }
+
+    @Test fun footerFreesOneLineAndScalesWithSystemText() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            fun bodyHeight(fontScale: Float): Int {
+                val view = ComposeView(controller.get())
+                var height = 0
+                view.setContent {
+                    CompositionLocalProvider(LocalDensity provides Density(1.75f, fontScale)) {
+                        Column(Modifier.fillMaxSize()) {
+                            Spacer(Modifier.weight(1f).fillMaxSize().onSizeChanged { height = it.height })
+                            PageFooter("Очень длинное название главы ".repeat(5), 28, 24.dp)
+                        }
+                    }
+                }
+                controller.get().setContentView(view)
+                view.measure(MeasureSpec.makeMeasureSpec(709, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(1536, MeasureSpec.EXACTLY))
+                view.layout(0, 0, 709, 1536)
+                view.disposeComposition()
+                assertTrue(height > 0)
+                return height
+            }
+            val regular = bodyHeight(1f)
+            val previous = 1536 - with(Density(1.75f)) { (24f + 32f + 16f * 1.43f).dp.roundToPx() }
+            assertTrue("Extra height: ${regular - previous}", regular - previous in 36..41)
+            assertTrue(bodyHeight(1.5f) < regular)
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun pageContentFitsAndCarriesEveryCharacterForward() {
@@ -119,6 +154,7 @@ class PaginatorTest {
                 }
             }
             render(633, 1310, Density(1.75f), AppSettings(fontSize = 16f, lineHeight = 1.43f))
+            render(633, 1350, Density(1.75f), AppSettings(fontSize = 16f, lineHeight = 1.43f))
             render(964, 1994, Density(2.625f), AppSettings())
             render(938, 1323, Density(2.625f, 1.18f), AppSettings(fontSize = 23f, lineHeight = 1.65f))
             render(1271, 597, Density(2.125f), AppSettings(serif = false, justify = false))
