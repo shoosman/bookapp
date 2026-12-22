@@ -26,7 +26,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "Chtets"
-            packageVersion = "1.0.2"
+            packageVersion = "1.0.3"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.charsets", "java.prefs", "jdk.unsupported")
             macOS {
                 bundleID = "com.shoosman.chtets"
