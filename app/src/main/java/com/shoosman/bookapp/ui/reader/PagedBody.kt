@@ -48,6 +48,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.shoosman.bookapp.data.AppSettings
 import com.shoosman.bookapp.text.BookContent
 import kotlinx.coroutines.Dispatchers
@@ -123,11 +124,16 @@ fun PagedBody(
                 ),
         ) {
             val widthPx = constraints.maxWidth
-            val heightPx = constraints.maxHeight.coerceAtLeast(1)
+            val viewport = constraints.maxHeight
+            val linePx = with(density) { (settings.fontSize * settings.lineHeight).sp.roundToPx().coerceAtLeast(1) }
+            var extraLines by remember(c, widthPx, viewport, density, settings.fontSize,
+                settings.lineHeight, settings.serif, settings.justify, resolver, direction) { mutableIntStateOf(0) }
+            val heightPx = (viewport - extraLines * linePx).coerceAtLeast(1)
             val paginator = remember(c, settings.fontSize, settings.lineHeight, settings.serif, settings.justify,
                 widthPx, heightPx, density, resolver, direction) {
                 Paginator(c, settings, widthPx, heightPx, density, TextMeasurer(resolver, density, direction, 0))
             }
+            val reserved = extraLines
             val hitAreas = remember(paginator) { HashMap<Pair<Long, Int>, TextHit>() }
             var pos by remember(paginator) { mutableStateOf<PagePos?>(null) }
 
@@ -307,6 +313,14 @@ fun PagedBody(
                                     TextHit(slice.para, slice.from, slice.to - slice.from)
                                 }
                                 hit.layout = layout
+                                // Шрифты устройства могут дать другой результат при
+                                // финальной отрисовке. Переразбиваем от той же позиции,
+                                // если последняя строка фактически не попала на экран.
+                                if (p === pos && reserved == extraLines && reserved < 2 &&
+                                    heightPx > linePx * 3 && layout.didOverflowHeight) {
+                                    anchorChar = paginator.startChar(p.pages[p.page])
+                                    extraLines = reserved + 1
+                                }
                             },
                         )
                     }

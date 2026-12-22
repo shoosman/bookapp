@@ -33,12 +33,27 @@ class PaginatorTest {
             start += t.length + 1
         }
         add("Глава вторая", ParaKind.TITLE)
+        add("Он решил так. Более того, текст должен остаться целым. ".repeat(9))
         repeat(13) { add("— Короткая реплика номер $it.") }
         add(("Продолжение длинного абзаца. При перелистывании страницы каждое слово должно быть видно полностью. " +
             "Междугороднее сообщение неожиданно прервалось, и никто ничего не успел сказать. ").repeat(8))
         add("Несколько строк\nв одном абзаце\nс разрывом строки.\n".repeat(4), ParaKind.POEM)
         add("Завершающая фраза.", ParaKind.EPIGRAPH)
         BookContent(paragraphs, emptyList())
+    }
+
+    @Test fun aBreakAfterTwoLettersMovesTheWholeWord() {
+        val text = "Он решил так. Более того, это важно."
+        val start = text.indexOf("Более")
+        for (split in 1 until "Более".length) {
+            val end = pageBoundary(text, 0, start + split)
+            assertEquals(start, end)
+            assertEquals("Он решил так.", Slice(0, 0, end, false).displayText(text))
+            assertEquals("Более того, это важно.", Slice(0, end, text.length, false).displayText(text))
+        }
+        assertEquals(start, pageBoundary(text, start, start + 2))
+        assertEquals(start + 5, pageBoundary(text, 0, start + 5))
+        assertEquals(2, pageBoundary("… Бо\u00ADлее", 0, 5))
     }
 
     @Test fun pageContentFitsAndCarriesEveryCharacterForward() {
@@ -51,12 +66,18 @@ class PaginatorTest {
                 val pages = paginator.pages(0)
                 assertTrue(pages.size > 1)
                 val offsets = IntArray(book.paragraphs.size)
+                val visible = Array(book.paragraphs.size) { StringBuilder() }
                 pages.forEachIndexed { index, page ->
                     assertTrue(page.slices.isNotEmpty())
                     assertEquals(0 to index, paginator.locate(paginator.startChar(page)))
                     for (piece in page.slices) {
                         assertEquals(offsets[piece.para], piece.from)
                         assertTrue(piece.to > piece.from)
+                        val source = book.paragraphs[piece.para].text
+                        if (piece.from > 0) {
+                            assertTrue("Unexpected split at ${piece.from}",
+                                source[piece.from - 1].isWhitespace() || source[piece.from].isWhitespace())
+                        }
                         offsets[piece.para] = piece.to
                     }
                     val view = ComposeView(activity)
@@ -71,7 +92,16 @@ class PaginatorTest {
                                     assertFalse(message, layout.didOverflowHeight)
                                     assertTrue(message, layout.getLineBottom(layout.lineCount - 1) <= layout.size.height)
                                     assertEquals(part.displayText(book.paragraphs[part.para].text), layout.layoutInput.text.text)
-                                    drawn.add(i)
+                                    // Проверяем видимый конец строки, включая буквы
+                                    // на стыке двух страниц, а не только входной текст.
+                                    if (drawn.add(i)) {
+                                        val content = layout.layoutInput.text.text
+                                        for (line in 0 until layout.lineCount) {
+                                            val start = layout.getLineStart(line)
+                                            val end = layout.getLineEnd(line, visibleEnd = true)
+                                            if (end > start) visible[part.para].append(content, start, end)
+                                        }
+                                    }
                                 })
                         }
                     }
@@ -82,7 +112,11 @@ class PaginatorTest {
                     assertEquals(page.slices.indices.toSet(), drawn)
                     view.disposeComposition()
                 }
-                book.paragraphs.forEachIndexed { i, p -> assertEquals(p.text.length, offsets[i]) }
+                book.paragraphs.forEachIndexed { i, p ->
+                    assertEquals(p.text.length, offsets[i])
+                    assertEquals(p.text.filterNot { it.isWhitespace() },
+                        visible[i].toString().filterNot { it.isWhitespace() })
+                }
             }
             render(633, 1310, Density(1.75f), AppSettings(fontSize = 16f, lineHeight = 1.43f))
             render(964, 1994, Density(2.625f), AppSettings())

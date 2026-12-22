@@ -25,6 +25,18 @@ class Slice(val para: Int, val from: Int, val to: Int, val hyphen: Boolean) {
 class Page(val slices: List<Slice>)
 
 /**
+ * Разрешаем автоматические переносы внутри страницы, но не между страницами.
+ * Если строка закончилась внутри слова, начало слова остаётся за границей
+ * фрагмента. Пробел перед ним сохраняется в исходном диапазоне.
+ */
+internal fun pageBoundary(text: String, from: Int, lineEnd: Int): Int {
+    if (lineEnd <= from || lineEnd >= text.length || text[lineEnd].isWhitespace()) return lineEnd
+    var end = lineEnd
+    while (end > from && !text[end - 1].isWhitespace()) end--
+    return end
+}
+
+/**
  * Раскладывает текст книги по страницам заданного размера.
  *
  * Книга делится на разделы (главы, длинные главы — на куски по [CHUNK] абзацев),
@@ -151,9 +163,15 @@ class Paginator(
                     lines = minOf(lines, full.lineCount - 1)
                     var fitted: Slice? = null
                     while (lines > 0) {
-                        val end = from + full.getLineStart(lines)
+                        val proposed = from + full.getLineStart(lines)
+                        val boundary = pageBoundary(text, from, proposed)
+                        // Если первое слово не помещается в остаток страницы,
+                        // сначала переносим весь абзац. Делить допустимо лишь
+                        // непрерывную последовательность длиннее целой страницы.
+                        if (boundary == from && current.isNotEmpty()) break
+                        val end = if (boundary == from) proposed else boundary
                         if (end > from && end < text.length) {
-                            val hyphen = text[end - 1].isLetter() && text[end].isLetter()
+                            val hyphen = boundary == from && text[end - 1].isLetter() && text[end].isLetter()
                             val candidate = Slice(pi, from, end, hyphen)
                             val result = measurer.measure(
                                 candidate.displayText(text), look.style, constraints = constraints,
