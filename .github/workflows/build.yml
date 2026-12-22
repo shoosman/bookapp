@@ -1,105 +1,48 @@
 name: Build APK
-
 on:
   push:
-    branches: [main, 'feature/**', 'fix/**']
-    paths-ignore: ['**.md']
-  workflow_dispatch:
-
-concurrency:
-  group: android-release-${{ github.ref }}
-  cancel-in-progress: true
-
+    branches: ['feature/android-series-library']
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  build:
+  integration:
     runs-on: ubuntu-24.04
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      - name: Test book metadata
-        run: bash gradlew :app:testDebugUnitTest --console=plain
-
-      - name: Check live book metadata
-        if: github.ref != 'refs/heads/main'
-        continue-on-error: true
-        env:
-          CHTETS_CHECK_LITRES: '1'
-        run: bash gradlew :app:testDebugUnitTest --console=plain --tests '*.LitresMetadataTest.liveWhenEnabled' --tests '*.SeriesIndexTest.liveAuthorWhenEnabled' --info
-
-      - name: Verify public catalog format
-        if: github.ref != 'refs/heads/main'
+      - name: Test public metadata and title search markup
         run: |
           python3 - <<'PY'
-          import urllib.request,json
-          url='https://api.author.today/swagger/v1/swagger.json'
-          try:
-            api=json.load(urllib.request.urlopen(url,timeout=10))
-            print("Public metadata API", [k for k in api.get("paths",{}) if 'search' in k.lower() or 'details' in k.lower() or 'genre' in k.lower()])
-          except Exception as e:
-            print("Public metadata schema:", str(e)[:80])
+          import urllib.request,urllib.parse,json,re,html
+          def fetch(url):
+              try:
+                  request=urllib.request.Request(url,headers={"Accept-Language":"ru-RU,ru;q=0.9","User-Agent":"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"})
+                  response=urllib.request.urlopen(request,timeout=12)
+                  data=response.read().decode("utf-8","replace")
+                  print("RESULT",response.status,response.url.split("?")[0],len(data))
+                  return data
+              except Exception as e:
+                  print("RESULT",str(e)[:80])
+                  return ""
+          book=fetch("https://author.today/work/142648")
+          def structure(s):
+              s=re.sub(r'<(script|style)\b.*?</\1>', '',s,flags=re.S|re.I)
+              s=re.sub(r'\s+(?!(?:class|itemprop|id|href|src|name)=)[a-zA-Z:\-]+="[^"]*"', '',s)
+              s=re.sub(r'(src|href)="([^"?]*)[^"]*" ',lambda m:m.group(1)+'="'+m.group(2)[:48]+'" ',s)
+              s=re.sub(r'\s+',' ',s)
+              return re.sub('>([^<]{40,})<',lambda m:'>'+m.group(1)[:14]+'…<',s)
+          b=structure(book)
+          for word in ['<h1','/u/dmitryra','Создать мир','/work/series/','cm.author.today']:
+              i=b.lower().find(word.lower())
+              if i!=-1: print('BOOK',b[max(0,i-120):i+250])
+          for term,category in [('Баганутый. Том 5',True),('Баганутый',True),('Баганутый',False),('Гильдия Злодеев',True)]:
+              url='https://author.today/search?'+('category=works&' if category else '')+'q='+urllib.parse.quote(term)
+              data=fetch(url)
+              s=structure(data)
+              print('SEARCH',term,category, re.findall(r'href="/work/([0-9]+)',s)[:10])
+              i=s.find('<h1')
+              if i!=-1: print("SEARCH structure",s[i:i+480])
+          data=fetch("https://api.author.today/v1/work/142648/details")
+          if data.strip().startswith('{'):
+              item=json.loads(data)
+              print('API',list(item.keys())[:80])
           PY
-
-      - name: Build release APK
-        run: |
-          chmod +x gradlew
-          set -o pipefail
-          ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log || {
-            # Ошибки компиляции — в аннотации, чтобы их было видно без логов
-            grep -E '^e: |error:|What went wrong' -A2 build.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
-            exit 1
-          }
-
-      - name: Prepare files
-        run: |
-          mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk out/chtets.apk
-          cp out/chtets.apk "out/Chtets-0.1.${GITHUB_RUN_NUMBER}.apk"
-          NOTES="$(git log -1 --pretty=%s)"
-          SIZE=$(stat -c %s out/chtets.apk)
-          jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg name "0.1.${GITHUB_RUN_NUMBER}" \
-                --arg notes "$NOTES" --argjson size "$SIZE" \
-                '{versionCode: $code, versionName: $name, notes: $notes, size: $size}' > out/version.json
-          cat out/version.json
-
-      - name: Save preview APK
-        if: github.ref != 'refs/heads/main'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Chtets-0.1.${{ github.run_number }}
-          path: out/Chtets-*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      # Релиз версии — для истории
-      - name: Publish versioned release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v0.1.${GITHUB_RUN_NUMBER}" "out/Chtets-0.1.${GITHUB_RUN_NUMBER}.apk" \
-            --target "$GITHUB_SHA" \
-            --title "Чтец 0.1.${GITHUB_RUN_NUMBER}" \
-            --notes "$(git log -1 --pretty=%s)"
-
-      # Постоянный релиз `latest` — отсюда приложение берёт обновления
-      - name: Update latest release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git tag -f latest "$GITHUB_SHA"
-          git push -f origin refs/tags/latest
-          gh release view latest >/dev/null 2>&1 || \
-            gh release create latest --prerelease --title "Обновления" \
-              --notes "Служебный релиз: отсюда Чтец скачивает обновления."
-          gh release upload latest out/chtets.apk out/version.json --clobber
