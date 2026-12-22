@@ -107,7 +107,7 @@ fun MainScreen(
                     importer = importer,
                     onOpenBook = onOpenBook,
                 )
-                2 -> CatalogScreen(onOpenBrowser = { onOpenBrowser(it) }, onOpenBook = onOpenBook)
+                2 -> CatalogScreen(onOpenBook = onOpenBook)
                 else -> SettingsScreen(settings = settings, onBack = null)
             }
         }

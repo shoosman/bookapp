@@ -1,6 +1,6 @@
 package com.shoosman.bookapp.data
 
-import android.content.Context
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.shoosman.bookapp.net.Http
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,99 +36,47 @@ data class OpdsEntry(
 /** Каталог OPDS из списка пользователя. */
 data class OpdsCatalog(val name: String, val url: String) {
     val host: String get() = runCatching { java.net.URL(url).host.removePrefix("www.") }.getOrDefault("")
-    val isFlibustaLike: Boolean get() = Regex("""flibusta|coollib""").containsMatchIn(host)
+    val isFlibustaLike: Boolean get() = host == Opds.DEFAULT_HOST
 }
 
 data class OpdsFeed(val title: String, val entries: List<OpdsEntry>, val nextUrl: String?)
 
-/**
- * Каталог книг в формате OPDS (Флибуста и любые другие).
- * Читает ссылки на файлы, предоставленные каталогом.
- */
+/** Каталог flibusta.is и заявленные в нём файлы. */
 object Opds {
-    private const val PREFS = "catalog"
-    private const val KEY_LIST = "catalogs"
     const val DEFAULT_HOST = "flibusta.is"
+    val presets = listOf(OpdsCatalog("Флибуста", "https://$DEFAULT_HOST/opds"))
 
-    /** Единственный встроенный книжный источник. */
-    val presets = listOf(OpdsCatalog("Флибуста", "https://flibusta.is/opds"))
+    fun allowed(url: String): Boolean {
+        val u = url.toHttpUrlOrNull() ?: return false
+        return u.isHttps && u.port == 443 && u.username.isEmpty() && u.password.isEmpty() &&
+            (u.host == DEFAULT_HOST || u.host.endsWith(".$DEFAULT_HOST"))
+    }
 
-    fun catalogs(ctx: Context): List<OpdsCatalog> {
-        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_LIST, null)
-        val saved = if (raw == null) {
-            val host = prefs.getString("host", null)?.ifBlank { null } ?: DEFAULT_HOST
-            listOf(OpdsCatalog("Флибуста", "https://$host/opds"))
-        } else runCatching {
-            val json = org.json.JSONArray(raw)
-            (0 until json.length()).map { i ->
-                json.getJSONObject(i).let { o ->
-                    OpdsCatalog(o.getString("name"), o.getString("url"))
-                }
+    // Check each redirect before making a request, including downloads.
+    val client by lazy {
+        Http.client.newBuilder().followRedirects(false).addInterceptor { chain ->
+            var request = chain.request()
+            var hops = 0
+            while (true) {
+                if (!allowed(request.url.toString()) || hops++ > 5)
+                    throw java.io.IOException("Недопустимый переход из каталога flibusta.is")
+                val response = chain.proceed(request)
+                if (!response.isRedirect) return@addInterceptor response
+                val next = response.header("Location")?.let { request.url.resolve(it) }
+                response.close()
+                if (next == null) throw java.io.IOException("Некорректная ссылка в каталоге")
+                request = request.newBuilder().url(next).apply {
+                    if (next.host != request.url.host) removeHeader("Cookie")
+                }.build()
             }
-        }.getOrDefault(emptyList())
-
-        // Один раз удаляем LibriVox, Gutenberg, KnigaHub и другие старые источники
-        // из пользовательского списка: остаётся только настроенное OPDS-зеркало Флибусты.
-        // Скачанные книги при этом не затрагиваются.
-        val result = saved.firstOrNull {
-            it.host.contains("flibusta", ignoreCase = true) &&
-                runCatching { java.net.URL(it.url).path.startsWith("/opds") }.getOrDefault(false)
-        }?.let { listOf(it.copy(name = "Флибуста")) } ?: presets
-        if (saved != result || raw == null) saveCatalogs(ctx, result)
-        return result
+            @Suppress("UNREACHABLE_CODE")
+            error("Не удалось открыть каталог")
+        }.build()
     }
 
-    fun saveCatalogs(ctx: Context, list: List<OpdsCatalog>) {
-        val a = org.json.JSONArray()
-        list.firstOrNull {
-            it.host.contains("flibusta", ignoreCase = true) &&
-                runCatching { java.net.URL(it.url).path.startsWith("/opds") }.getOrDefault(false)
-        }?.let {
-            a.put(org.json.JSONObject().put("name", "Флибуста").put("url", it.url))
-        }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_LIST, a.toString()).apply()
-    }
-
-    /** Адрес вида «flibusta.site» или полный — превращаем в адрес каталога. */
-    fun normalizeUrl(input: String): String {
-        var u = input.trim()
-        if (!u.startsWith("http")) u = "https://$u"
-        val path = runCatching { java.net.URL(u).path }.getOrDefault("")
-        if ((path.isEmpty() || path == "/") && Regex("""flibusta|coollib""").containsMatchIn(u)) u = u.trimEnd('/') + "/opds"
-        return u
-    }
-
-    private val searchTemplates = HashMap<String, String?>()
-    private val noSearchTemplates = HashSet<String>()
-
-    /** Шаблон поиска каталога ({searchTerms}); null — каталог поиск не поддерживает. */
-    suspend fun searchTemplate(c: OpdsCatalog): String? = withContext(Dispatchers.IO) {
-        synchronized(searchTemplates) {
-            searchTemplates[c.url]?.let { return@withContext it }
-            if (c.url in noSearchTemplates) return@withContext null
-        }
-        if (c.isFlibustaLike) {
-            val base = java.net.URL(c.url).let { "${it.protocol}://${it.host}" }
-            return@withContext "$base/opds/search?searchType=books&searchTerm={searchTerms}".also { synchronized(searchTemplates) { searchTemplates[c.url] = it } }
-        }
-        val t = runCatching {
-            val xml = fetch(c.url)
-            val doc = Jsoup.parse(xml, c.url, Parser.xmlParser())
-            val links = doc.select("feed > link[rel=search]")
-            links.firstOrNull { it.attr("href").contains("{searchTerms}") }?.let { abs(c.url, it.attr("href")) }
-                ?: links.firstOrNull { it.attr("type").contains("opensearchdescription") }?.let { l ->
-                    val descUrl = abs(c.url, l.attr("href"))
-                    val desc = Jsoup.parse(fetch(descUrl), descUrl, Parser.xmlParser())
-                    val urls = desc.select("Url")
-                    (urls.firstOrNull { it.attr("type").contains("atom") } ?: urls.firstOrNull())?.attr("template")?.let { abs(descUrl, it) }
-                }
-        }.getOrNull()
-        synchronized(searchTemplates) {
-            if (t != null) searchTemplates[c.url] = t else noSearchTemplates.add(c.url)
-        }
-        t
+    fun searchTemplate(c: OpdsCatalog): String {
+        require(c in presets)
+        return "${c.url}/search?searchType=books&searchTerm={searchTerms}"
     }
 
     fun searchUrl(template: String, query: String, authors: Boolean = false): String {
@@ -142,7 +90,7 @@ object Opds {
      * записи, поэтому заходим в подходящие записи и забираем реальные книги.
      */
     suspend fun searchBooks(c: OpdsCatalog, query: String): List<OpdsEntry> = supervisorScope {
-        val t = searchTemplate(c) ?: return@supervisorScope emptyList()
+        val t = searchTemplate(c)
         val q = query.trim()
         if (q.isEmpty()) return@supervisorScope emptyList()
         val parts = q.split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -196,7 +144,7 @@ object Opds {
             }
         }.awaitAll().flatten()
         if (successes.get() == 0) {
-            error("Не удалось получить результаты поиска Флибусты. Проверьте адрес зеркала.")
+            error("Не удалось получить результаты поиска Флибусты. Проверьте доступ к flibusta.is.")
         }
         // Несколько представлений одного произведения могут содержать разные
         // форматы. Не теряем MP3, если у FB2 и аудио одинаковый ID.
@@ -219,8 +167,8 @@ object Opds {
             .header("User-Agent", "Chtets/1.0 (OPDS)")
             .header("Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.5")
             .build()
-        return Http.client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) error("Каталог ответил ${r.code}. Если сайт недоступен, укажите другое зеркало.")
+        return client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("Каталог ответил ${r.code}. Проверьте доступ к flibusta.is.")
             r.body?.string().orEmpty()
         }
     }
@@ -228,7 +176,7 @@ object Opds {
     suspend fun load(url: String, forceRefresh: Boolean = false): OpdsFeed = withContext(Dispatchers.IO) {
         val xml = fetch(url)
         if (!xml.trimStart().startsWith("<?xml") && !xml.contains("<feed")) {
-            error("По этому адресу нет каталога OPDS. Проверьте адрес зеркала.")
+            error("По этому адресу нет каталога OPDS. Проверьте доступ к flibusta.is.")
         }
         parse(xml, url)
     }
@@ -238,13 +186,13 @@ object Opds {
         val feed = doc.selectFirst("feed") ?: error("Пустой ответ каталога")
         val title = feed.children().firstOrNull { it.tagName() == "title" }?.text().orEmpty()
         val next = feed.children().filter { it.tagName() == "link" && it.attr("rel") == "next" }
-            .firstOrNull()?.let { abs(base, it.attr("href")) }
+            .firstOrNull()?.let { abs(base, it.attr("href")) }?.takeIf { it.isNotBlank() }
         val entries = feed.select("entry").map { entry(it, base) }
         return OpdsFeed(title, entries, next)
     }
 
     private fun entry(e: Element, base: String): OpdsEntry {
-        val links = e.children().filter { it.tagName() == "link" }
+        val links = e.children().filter { it.tagName() == "link" && abs(base, it.attr("href")).isNotEmpty() }
         val downloads = links.mapNotNull { link ->
             val rel = link.attr("rel")
             val mime = link.attr("type")
@@ -315,6 +263,11 @@ object Opds {
             .replace(Regex("\n{3,}"), "\n\n")
             .trim()
 
-    private fun abs(base: String, href: String): String =
-        runCatching { java.net.URL(java.net.URL(base), href).toString() }.getOrDefault(href)
+    private fun abs(base: String, href: String): String {
+        if (href.isBlank()) return ""
+        val url = base.toHttpUrlOrNull()?.resolve(href) ?: return ""
+        val secure = if (!url.isHttps && url.port == 80) url.newBuilder().scheme("https").port(443).build() else url
+        return secure.toString().takeIf(::allowed).orEmpty()
+    }
+
 }

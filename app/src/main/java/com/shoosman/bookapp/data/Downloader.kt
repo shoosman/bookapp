@@ -40,7 +40,8 @@ object Downloader {
             referer?.let { header("Referer", it) }
         }.build()
 
-        Http.client.newCall(req).execute().use { resp ->
+        val client = if (Opds.allowed(url)) Opds.client else Http.client
+        client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("Сайт не отдал файл (код ${resp.code}). Возможно, нужно войти в аккаунт.")
             val body = resp.body ?: error("Пустой ответ сайта")
             // Проверяем фактический ответ, даже если OPDS рекламирует ссылку как MP3:

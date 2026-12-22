@@ -39,9 +39,27 @@ dependencies {
 kotlin.sourceSets.main {
     kotlin.srcDir("../app/src/main/java")
     kotlin.include("*.kt", "com/shoosman/bookapp/text/*.kt",
+        "com/shoosman/bookapp/data/Opds.kt", "com/shoosman/bookapp/data/BookSearch.kt",
         "com/shoosman/bookapp/data/Entities.kt",
         "com/shoosman/bookapp/ui/reader/ReaderSearch.kt",
         "com/shoosman/bookapp/sync/BookDoc.kt",
         "com/shoosman/bookapp/sync/GitHub.kt",
         "com/shoosman/bookapp/sync/SyncMapper.kt")
+}
+
+if (System.getProperty("os.name").startsWith("Mac")) {
+    val player = layout.buildDirectory.file("native/libChtetsAudio.dylib")
+    val compilePlayer by tasks.registering(Exec::class) {
+        inputs.file("native/Player.swift")
+        outputs.file(player)
+        doFirst { player.get().asFile.parentFile.mkdirs() }
+        commandLine("xcrun", "swiftc", "-O", "-emit-library", "native/Player.swift",
+            "-o", player.get().asFile.absolutePath)
+    }
+    tasks.processResources {
+        dependsOn(compilePlayer)
+        from(player) {
+            into(if (System.getProperty("os.arch") == "aarch64") "darwin-aarch64" else "darwin-x86-64")
+        }
+    }
 }
