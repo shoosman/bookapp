@@ -20,18 +20,18 @@ object SeriesGuess {
     }
 
     private val bookOrVolume = Regex(
-        """^(.+?)[.,:!?]?\s*\(?\s*(?:Книга|Том|книга|том)\s+(\d+|[IVXivx]+|\p{L}+)(?![\p{L}\p{N}])(?:[.:)]\s*(?:Часть\s+(\d+))?.*)?$""",
+        """^(.+?)[.,:!?]?\s*\(?\s*(?<![\p{L}\p{N}])(?i:книга|том|кн\.|т\.)\s*(\d+|[IVXivx]+|\p{L}+)(?![\p{L}\p{N}])(?:[.:)]\s*(?:Часть\s+(\d+))?.*)?$""",
     )
     private val partOnly = Regex("""^(.+?)[.,:]?\s*Часть\s+(\d+)$""")
     private val trailingNumber = Regex("""^(.+?)\s*(?:[-–—]\s*|\s)(\d{1,2}|[IVX]{1,4})$""")
 
     fun guess(title: String): Guess? {
-        val t = title.trim().trimEnd('.')
+        val t = title.replace('\u00a0', ' ').trim().trimEnd('.')
         bookOrVolume.find(t)?.let { m ->
             val n = num(m.groupValues[2]) ?: return@let
             val part = m.groupValues[3].toIntOrNull()
             val idx = if (part != null) n + part / 10f else n
-            return Guess(m.groupValues[1].trim(' ', '.', ':', '!', '?'), idx)
+            return Guess(m.groupValues[1].trim(' ', '.', ':', '!', '?', '-', '—', '–'), idx)
         }
         partOnly.find(t)?.let { m ->
             return Guess(m.groupValues[1].trim(' ', '.', ':', '!', '?'), m.groupValues[2].toFloat())

@@ -87,6 +87,7 @@ import com.shoosman.bookapp.data.BookStatus
 import com.shoosman.bookapp.data.hasText
 import com.shoosman.bookapp.data.hasAudio
 import com.shoosman.bookapp.data.CoverFinder
+import com.shoosman.bookapp.data.authorKey
 import com.shoosman.bookapp.data.Opds
 import com.shoosman.bookapp.data.OpdsCatalog
 import com.shoosman.bookapp.data.OpdsEntry
@@ -115,7 +116,7 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
     fun downloaded(entry: OpdsEntry): Boolean = localBooks.any { book ->
         (book.hasText || book.hasAudio) &&
             CoverFinder.norm(book.title) == CoverFinder.norm(entry.title) &&
-            entry.authors.any { author -> CoverFinder.norm(book.author).contains(CoverFinder.norm(author).split(' ').lastOrNull().orEmpty()) }
+            entry.authors.any { author -> authorKey(book.author) == authorKey(author) }
     }
     val catalogs = Opds.presets
     // На главном экране каталога — один поиск по Флибусте.
@@ -633,9 +634,11 @@ private fun BookSheet(
     val repo = App.instance.repo
     val author = e.authors.joinToString(", ")
     val books by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
-    val existing = books.firstOrNull {
-        CoverFinder.norm(it.title) == CoverFinder.norm(e.title) &&
-            CoverFinder.norm(it.author).contains(CoverFinder.norm(e.authors.firstOrNull().orEmpty()).split(' ').lastOrNull().orEmpty())
+    val existing = remember(books, e) {
+        val titleKey = CoverFinder.norm(e.title)
+        val authors = (e.authors + author).map(::authorKey).toSet()
+        books.filter { CoverFinder.norm(it.title) == titleKey && authorKey(it.author) in authors }
+            .maxByOrNull { (if (it.hasText) 1 else 0) + (if (it.hasAudio) 1 else 0) }
     }
     // Сначала файл и OPDS, затем недостающие данные из Литреса.
     suspend fun completeImport(id: Long, useCatalogTitle: Boolean = false) {

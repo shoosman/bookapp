@@ -97,38 +97,54 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
             errors.add("$source: " + com.shoosman.bookapp.ErrorText.ru(e))
             null
         }
-        val art = attempt("Литрес") { LitresMeta.lookup(b.title, b.author, b.sourceUrl, b.seriesIndex) }
-        fun sameBook(now: BookEntity) = now.uid == b.uid && now.title == b.title &&
-            now.author == b.author && now.sourceUrl == b.sourceUrl &&
-            now.series == b.series && now.seriesIndex == b.seriesIndex
-
-        val series = if (art != null && art.seriesName.isNotBlank() && b.series.isBlank())
-            canonicalSeries(art.seriesName, b.author.ifBlank { art.authors }) else ""
-        // Сразу показываем аннотацию, не ждём отдельной загрузки картинки.
-        val changed = art != null && repo.updateMetadata(bookId) { now ->
-            if (!sameBook(now)) now else now.fillMissing(art, series)
+        var expected = b
+        var changed = false
+        suspend fun applySource(art: LitresMeta.Art?) {
+            if (art == null) return
+            val series = if (art.seriesName.isNotBlank() && expected.series.isBlank())
+                canonicalSeries(art.seriesName, expected.author.ifBlank { art.authors }) else ""
+            val before = expected
+            val saved = repo.updateMetadata(bookId) { now ->
+                if (now.uid != before.uid || now.title != before.title || now.author != before.author ||
+                    now.sourceUrl != before.sourceUrl || now.series != before.series || now.seriesIndex != before.seriesIndex)
+                    return@updateMetadata now
+                now.fillMissing(art, series).also { expected = it }
+            }
+            changed = changed || saved
         }
-        if (b.coverPath != null) return@withContext changed
-        val litresCover = art?.let { a ->
-            attempt("Литрес") { CoverFinder.download(a.coverUrl) }
-                .also { if (it == null) errors.add("Литрес: не удалось скачать обложку") }
+        fun coverOf(source: String, art: LitresMeta.Art?): ByteArray? {
+            if (expected.coverPath != null || art == null || art.coverUrl.isBlank()) return null
+            return attempt(source) { CoverFinder.download(art.coverUrl) }
+                .also { if (it == null) errors.add("$source: не удалось скачать обложку") }
         }
-        val cover = litresCover ?: if (automatic) null else
-            attempt("Author.Today") { CoverFinder.fromAuthorToday(b.title, b.author)?.cover }
-                ?: attempt("Фантлаб") { CoverFinder.fromFantlab(b.title, b.author)?.cover }
-        if (cover == null) {
+        val direct = AuthorTodayMeta.workUrl(b.sourceUrl) != null
+        var cover: ByteArray? = null
+        for (useAuthorToday in listOf(direct, !direct)) {
+            if (expected.annotation.isNotBlank() && expected.author.isNotBlank() && expected.genres.isNotBlank() &&
+                expected.series.isNotBlank() && expected.seriesIndex > 0f && (expected.coverPath != null || cover != null)) break
+            val source = if (useAuthorToday) "Author.Today" else "Литрес"
+            val art = attempt(source) {
+                if (useAuthorToday) AuthorTodayMeta.lookup(expected)
+                else LitresMeta.lookup(expected.title, expected.author, expected.sourceUrl, expected.seriesIndex)
+            }
+            applySource(art)
+            if (cover == null) cover = coverOf(source, art)
+        }
+        if (expected.coverPath != null) return@withContext changed
+        val image = cover ?: if (automatic) null else
+            attempt("Фантлаб") { CoverFinder.fromFantlab(b.title, b.author)?.cover }
+        if (image == null) {
             if (!automatic) setCoverStatus(b.uid, if (errors.isNotEmpty())
                 CoverStatus(false, errors.joinToString("\n"), System.currentTimeMillis())
             else CoverStatus(true, "Обложка не найдена.", System.currentTimeMillis()))
             return@withContext changed
         }
-        val expected = if (art == null) b else b.fillMissing(art, series)
         val saved = repo.updateMetadata(bookId) { now ->
             if (now.uid != expected.uid || now.coverPath != null || now.title != expected.title ||
                 now.author != expected.author || now.sourceUrl != expected.sourceUrl ||
                 now.series != expected.series || now.seriesIndex != expected.seriesIndex) return@updateMetadata now
             val file = repo.coverFile(File(now.dir).apply { mkdirs() })
-            if (!file.exists()) file.writeBytes(cover)
+            if (!file.exists()) file.writeBytes(image)
             now.copy(coverPath = file.absolutePath)
         }
         if (saved) setCoverStatus(b.uid, null)
@@ -138,9 +154,9 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
     /** Если у автора уже есть такой цикл с другим написанием — берём его, чтобы книги собрались в одну группу. */
     private suspend fun canonicalSeries(name: String, author: String): String {
         val key = CoverFinder.norm(name)
-        val surname = CoverFinder.norm(author.substringBefore(',')).split(' ').lastOrNull().orEmpty()
+        val authorId = authorKey(author)
         return repo.dao.allForSyncBlocking()
-            .firstOrNull { !it.deleted && it.series.isNotBlank() && CoverFinder.norm(it.series) == key && CoverFinder.norm(it.author).contains(surname) }
+            .firstOrNull { !it.deleted && it.series.isNotBlank() && CoverFinder.norm(it.series) == key && authorKey(it.author) == authorId }
             ?.series ?: name
     }
 
@@ -153,12 +169,18 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
         val art = LitresMeta.art(artId) ?: return@withContext null
         if (art.seriesId == 0L) return@withContext null
         val vols = LitresMeta.seriesArts(art.seriesId)
-        val mine = repo.dao.allForSyncBlocking().filter { !it.deleted }
+        val mine = repo.dao.allForSyncBlocking().filterNot { it.deleted }
+        val cycle = repo.seriesIndex(mine)[b]
+        val local = cycle?.rows?.map { it.book }.orEmpty()
         vols.map { v ->
-            val owned = mine.firstOrNull { m ->
-                CoverFinder.norm(m.title) == CoverFinder.norm(v.title) ||
-                    (m.series.isNotBlank() && sameSeries(m.series, art.seriesName) && m.seriesIndex == v.seriesOrder && v.seriesOrder > 0f &&
-                        CoverFinder.norm(m.author).contains(CoverFinder.norm(b.author.substringBefore(',')).split(' ').last()))
+            val owned = local.firstOrNull { m ->
+                v.seriesOrder > 0f && m.seriesIndex == v.seriesOrder &&
+                    (sameSeries(m.series, art.seriesName) || sameSeries(m.series, v.seriesName))
+            } ?: mine.firstOrNull { m ->
+                LitresMeta.idFromUrl(m.sourceUrl) == v.id ||
+                    (CoverFinder.norm(m.title) == CoverFinder.norm(v.title) &&
+                        authorKey(m.author) == authorKey(v.authors.ifBlank { b.author }) &&
+                        (m.seriesIndex <= 0f || v.seriesOrder <= 0f || m.seriesIndex == v.seriesOrder))
             }
             Volume(v, owned?.id ?: if (v.id == artId) b.id else null)
         }
