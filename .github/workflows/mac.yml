@@ -49,6 +49,10 @@ jobs:
           hdiutil verify "$dmg"
           app=desktop/build/compose/binaries/main/app/Chtets.app
           test -s "$app/Contents/Resources/Chtets.icns"
+          cmp desktop/build/native/Chtets.icns "$app/Contents/Resources/Chtets.icns"
+          iconutil -c iconset "$app/Contents/Resources/Chtets.icns" -o "$RUNNER_TEMP/Check.iconset"
+          test -s "$RUNNER_TEMP/Check.iconset/icon_16x16.png"
+          test -s "$RUNNER_TEMP/Check.iconset/icon_512x512@2x.png"
           "$app/Contents/MacOS/Chtets" >startup.log 2>&1 &
           pid=$!
           sleep 9

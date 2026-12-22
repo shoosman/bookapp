@@ -25,7 +25,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "Chtets"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.charsets", "java.prefs", "jdk.unsupported")
             macOS {
                 bundleID = "com.shoosman.chtets"
@@ -52,11 +52,11 @@ kotlin.sourceSets.main {
 
 if (System.getProperty("os.name").startsWith("Mac")) {
     val artwork by tasks.registering(Exec::class) {
-        inputs.file("native/Icon.swift")
+        inputs.files("native/Icon.swift", "native/Chtets.png")
         outputs.file(layout.buildDirectory.file("native/Chtets.icns"))
         commandLine("bash", "-ec", """
             mkdir -p build/native
-            xcrun swift native/Icon.swift build/native/Chtets.iconset
+            xcrun swift native/Icon.swift native/Chtets.png build/native/Chtets.iconset
             iconutil -c icns build/native/Chtets.iconset -o build/native/Chtets.icns
         """.trimIndent())
     }
