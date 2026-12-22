@@ -193,6 +193,79 @@ class State(val scope: CoroutineScope, val lib: Library) {
         }
     }
 
+    internal var available by mutableStateOf<MacRelease?>(null)
+    var updateDialog by mutableStateOf(false)
+    var installing by mutableStateOf(false)
+    private var checking: Deferred<Result<MacRelease?>>? = null
+
+    private suspend fun checkRelease(): MacRelease? {
+        val task = checking?.takeIf { it.isActive } ?: scope.async(Dispatchers.IO) {
+            runCatching { MacUpdate.checkNow() }
+        }.also { checking = it }
+        available = task.await().getOrThrow()
+        prefs.putLong("macChecked", now())
+        prefs.putBoolean("macPending", available != null)
+        return available
+    }
+
+    fun backgroundCheck() {
+        if (MacUpdate.version == "dev" || System.getenv("CHTETS_UPDATE_TOKEN") != null) return
+        if (!prefs.getBoolean("macPending", false) && now() - prefs.getLong("macChecked", 0) in 0 until 43_200_000L) return
+        scope.launch { runCatching { checkRelease() } }
+    }
+
+    fun checkUpdates() {
+        if (available != null) { updateDialog = true; return }
+        work("Проверяю обновления…") {
+            try {
+                if (checkRelease() == null) notice = "Установлена последняя версия · ${MacUpdate.version}"
+                else updateDialog = true
+            } catch (e: java.io.IOException) {
+                error = "Не удалось связаться с GitHub. Проверьте подключение и повторите попытку."
+            }
+        }
+    }
+
+    fun installUpdate(close: () -> Unit) = work("Готовлю обновление…") {
+        val release = requireNotNull(available)
+        updateDialog = false
+        installing = true
+        try {
+            val app = withContext(Dispatchers.IO) { MacUpdate.installed() }
+            val folder = withContext(Dispatchers.IO) {
+                java.nio.file.Files.createTempDirectory(app.parentFile.toPath(), ".chtets-").toFile()
+            }
+            var preserve = false
+            try {
+                val staged = File(folder, "Chtets.app")
+                withContext(Dispatchers.IO) {
+                    val dmg = File(folder, "update.dmg")
+                    busy = "Скачиваю Чтец ${release.version}…"
+                    MacUpdate.download(release, dmg) { busy = "Скачиваю обновление · $it%" }
+                    busy = "Проверяю приложение…"
+                    MacUpdate.stage(dmg, staged, release.version)
+                }
+                pause()
+                flush()
+                check(!dirty) { "Не удалось сохранить позицию чтения. Установка отменена." }
+                busy = "Запускаю Чтец ${release.version}…"
+                withContext(Dispatchers.IO + NonCancellable) {
+                    MacUpdate.installed()
+                    MacUpdate.replace(app, staged)
+                }
+            } catch (e: MacUpdate.RestoreFailure) {
+                preserve = true
+                throw e
+            } finally {
+                if (!preserve) withContext(Dispatchers.IO + NonCancellable) { MacUpdate.clean(folder) }
+            }
+            prefs.putBoolean("macPending", false)
+            close()
+        } finally {
+            installing = false
+        }
+    }
+
     private suspend fun login(): String = withContext(Dispatchers.IO) {
         val info = GitHubAuth.start()
         code = info.userCode

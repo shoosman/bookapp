@@ -26,7 +26,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "Chtets"
-            packageVersion = "1.0.3"
+            packageVersion = System.getenv("CHTETS_MAC_VERSION") ?: "1.0.4"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.charsets", "java.prefs", "jdk.unsupported")
             macOS {
                 bundleID = "com.shoosman.chtets"
@@ -88,4 +88,9 @@ tasks.test {
 }
 tasks.test {
     testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+tasks.test {
+    inputs.property("updateImage", System.getenv("CHTETS_TEST_IMAGE") ?: "")
+    inputs.property("checkChannel", System.getenv("CHTETS_TEST_CHANNEL") ?: "")
 }

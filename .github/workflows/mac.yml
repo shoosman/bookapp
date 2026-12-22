@@ -4,6 +4,8 @@ on:
     branches: [desktop/macos, main]
     paths: ['desktop/**', '.github/workflows/mac.yml', 'app/src/main/java/**']
   workflow_dispatch:
+env:
+  CHTETS_MAC_VERSION: 1.0.${{ github.run_number }}
 permissions:
   contents: read
 concurrency:
@@ -14,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,10 +31,15 @@ jobs:
             exit 1
           }
   mac:
+    needs: checks
+    permissions:
+      contents: write
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,13 +69,36 @@ jobs:
           kill -0 "$pid"
           kill "$pid"
           if grep -Eq 'Exception in thread|NoClassDefFoundError|UnsatisfiedLinkError' startup.log; then exit 1; fi
-          cp "$dmg" Chtets-macOS-$(uname -m).dmg
+          test "$(uname -m)" = arm64
+          export CHTETS_TEST_IMAGE="$PWD/$dmg"
+          bash gradlew -p desktop test --console=plain --tests MacUpdateTest.installAndRestart
+          cp "$dmg" "Chtets-$CHTETS_MAC_VERSION-arm64.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: Chtets-macOS-${{ runner.arch }}
-          path: Chtets-macOS-*.dmg
+          path: Chtets-*-arm64.dmg
           compression-level: 0
           if-no-files-found: error
+      - name: Publish macOS update
+        if: github.event_name == 'push' && github.ref == 'refs/heads/desktop/macos'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view macos >/dev/null 2>&1 || gh release create macos \
+            --target "$GITHUB_SHA" --latest=false --title "Чтец для macOS" \
+            --notes "Обновления для Mac с Apple Silicon. Для первой установки скачайте DMG с наибольшим номером версии."
+          file="Chtets-$CHTETS_MAC_VERSION-arm64.dmg"
+          gh release upload macos "$file"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/macos/$file"
+      - name: Verify public update with the desktop client
+        if: github.event_name == 'push' && github.ref == 'refs/heads/desktop/macos'
+        run: |
+          export CHTETS_TEST_CHANNEL="$CHTETS_MAC_VERSION"
+          for delay in 3 12 30; do
+            sleep "$delay"
+            if bash gradlew -p desktop test --console=plain --tests MacUpdateTest.publishedChannel; then exit 0; fi
+          done
+          exit 1
       - name: Check public OPDS search from macOS
         continue-on-error: true
         timeout-minutes: 2

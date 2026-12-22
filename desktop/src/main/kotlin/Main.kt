@@ -59,7 +59,7 @@ fun main() {
             else if (state.shelf == "catalog") state.shelf = ""
         }
         fun close() { state.pause(); state.flush(); exitApplication() }
-        Window(onCloseRequest = ::close, title = state.selected?.title?.let { "$it — Чтец" } ?: "Чтец",
+        Window(onCloseRequest = { if (!state.installing) close() }, title = state.selected?.title?.let { "$it — Чтец" } ?: "Чтец",
             state = rememberWindowState(width = 1160.dp, height = 786.dp),
             onPreviewKeyEvent = { e ->
                 if (e.type != KeyEventType.KeyDown || state.busy.isNotEmpty()) false
@@ -82,6 +82,9 @@ fun main() {
             LaunchedEffect(Unit) {
                 frame.minimumSize = Dimension(950, 680)
                 state.load()
+                state.backgroundCheck()
+                withFrameNanos { }
+                MacUpdate.signalReady()
                 state.tick()
             }
             val theme = if (state.dark) darkColorScheme(primary = Color(0xffff93b8),
@@ -104,7 +107,7 @@ fun main() {
                         }
                         if (state.playback.total > 0 && state.content == null) PlayerBar(state)
                     }
-                    Dialogs(state)
+                    Dialogs(state, ::close)
                 }
             }
         }
@@ -119,10 +122,11 @@ fun Symbol(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 fun Sidebar(s: State, add: () -> Unit, newAudio: () -> Unit) {
     Column(Modifier.width(214.dp).fillMaxHeight().background(palette.surfaceVariant).padding(14.dp)) {
-        Row(Modifier.padding(10.dp, 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(10.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.AutoStories, null, tint = palette.primary, modifier = Modifier.size(29.dp))
             Spacer(Modifier.width(10.dp))
             Text("Чтец", fontWeight = FontWeight.Bold, fontSize = 25.sp)
+            Text(MacUpdate.version, Modifier.padding(start = 8.dp), color = palette.onSurfaceVariant, fontSize = 12.sp)
         }
         Button(add, Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = round) {
             Icon(Icons.Default.Add, null, Modifier.size(20.dp))
@@ -132,31 +136,37 @@ fun Sidebar(s: State, add: () -> Unit, newAudio: () -> Unit) {
             Icon(Icons.Default.Headphones, null, Modifier.size(18.dp))
             Text("Добавить аудио", Modifier.padding(start = 6.dp))
         }
-        val active = s.books.filterNot { it.deleted }
-        @Composable fun link(id: String, title: String, icon: ImageVector) {
-            val selected = s.shelf == id
-            Row(Modifier.fillMaxWidth().clip(round)
-                .background(if (selected) palette.surface else Color.Transparent)
-                .clickable {
-                    s.shelf = id
-                    s.filter = ""
-                    if (id != "catalog" && id.isNotEmpty() && s.selected?.status != id)
-                        s.select(active.firstOrNull { it.status == id })
-                    else if (id.isEmpty() && s.selected == null) s.select(active.firstOrNull())
-                }.padding(10.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = if (selected) palette.primary else palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                Text(title, Modifier.padding(start = 9.dp).weight(1f), fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                if (id != "catalog") Text((if (id == "") active.size else active.count { it.status == id }).toString(),
-                    fontSize = 12.sp, color = palette.onSurfaceVariant)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            val active = s.books.filterNot { it.deleted }
+            @Composable fun link(id: String, title: String, icon: ImageVector) {
+                val selected = s.shelf == id
+                Row(Modifier.fillMaxWidth().clip(round)
+                    .background(if (selected) palette.surface else Color.Transparent)
+                    .clickable {
+                        s.shelf = id
+                        s.filter = ""
+                        if (id != "catalog" && id.isNotEmpty() && s.selected?.status != id)
+                            s.select(active.firstOrNull { it.status == id })
+                        else if (id.isEmpty() && s.selected == null) s.select(active.firstOrNull())
+                    }.padding(10.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, tint = if (selected) palette.primary else palette.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Text(title, Modifier.padding(start = 9.dp).weight(1f), fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    if (id != "catalog") Text((if (id == "") active.size else active.count { it.status == id }).toString(),
+                        fontSize = 12.sp, color = palette.onSurfaceVariant)
+                }
             }
+            link("", "Все книги", Icons.Default.LibraryBooks)
+            link("catalog", "flibusta.is", Icons.Default.Language)
+            Text("ПОЛКИ", Modifier.padding(12.dp, 16.dp), letterSpacing = 1.4.sp, fontSize = 11.sp, color = palette.onSurfaceVariant)
+            val icons = listOf(Icons.Default.MenuBook, Icons.Default.BookmarkBorder, Icons.Default.CheckCircleOutline, Icons.Default.PauseCircleOutline)
+            shelves.entries.forEachIndexed { i, e -> link(e.key, e.value, icons[i]) }
         }
-        link("", "Все книги", Icons.Default.LibraryBooks)
-        link("catalog", "flibusta.is", Icons.Default.Language)
-        Text("ПОЛКИ", Modifier.padding(12.dp, 16.dp), letterSpacing = 1.4.sp, fontSize = 11.sp, color = palette.onSurfaceVariant)
-        val icons = listOf(Icons.Default.MenuBook, Icons.Default.BookmarkBorder, Icons.Default.CheckCircleOutline, Icons.Default.PauseCircleOutline)
-        shelves.entries.forEachIndexed { i, e -> link(e.key, e.value, icons[i]) }
-        Spacer(Modifier.weight(1f))
+        TextButton(s::checkUpdates, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(18.dp))
+            Text(s.available?.let { "Обновить до ${it.version}" } ?: "Проверить обновления",
+                Modifier.padding(start = 6.dp), fontSize = 13.sp)
+        }
         TextButton({ s.syncDialog = true }) {
             Icon(Icons.Default.Sync, null, Modifier.size(19.dp))
             Text("Синхронизация", Modifier.padding(start = 6.dp))
@@ -170,7 +180,15 @@ fun Sidebar(s: State, add: () -> Unit, newAudio: () -> Unit) {
 }
 
 @Composable
-fun Dialogs(s: State) {
+fun Dialogs(s: State, close: () -> Unit) {
+    val update = s.available
+    if (s.updateDialog && update != null) {
+        AlertDialog(onDismissRequest = { s.updateDialog = false },
+            title = { Text("Доступен Чтец ${update.version}") },
+            text = { Text("Установлена версия ${MacUpdate.version}. Чтец скачает обновление (${update.size / 1_000_000} МБ), сохранит место чтения и перезапустится.") },
+            confirmButton = { Button({ s.installUpdate(close) }) { Text("Обновить и перезапустить") } },
+            dismissButton = { TextButton({ s.updateDialog = false }) { Text("Позже") } })
+    }
     if (s.syncDialog) {
         var repo by remember { mutableStateOf(s.prefs.get("repo", "shoosman/chtets-library")) }
         AlertDialog(onDismissRequest = { s.syncDialog = false }, title = { Text("Синхронизация с Android") },
