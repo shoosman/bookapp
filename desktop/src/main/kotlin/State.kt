@@ -58,6 +58,7 @@ class State(val scope: CoroutineScope, val lib: Library) {
         content = null
         panel = ""
         mapper = null
+        audioContent = null
         id = b?.id.orEmpty()
         ms = b?.audioMs ?: 0L
         playback = Playback(if (b == null) emptyList() else lib.playlist(b.id))
@@ -87,14 +88,23 @@ class State(val scope: CoroutineScope, val lib: Library) {
         }
     }
 
-    fun attach(files: List<File>) = work("Проверяю аудиофайлы…") {
+    fun attach(files: List<File>, standalone: Boolean = false) = work("Проверяю аудиофайлы…") {
         pause()
-        val b = requireNotNull(selected)
+        val b = if (standalone) {
+            val name = if (files.size == 1) files.single().nameWithoutExtension else files.first().parentFile.name
+            newAudioBook(name)
+        } else requireNotNull(selected)
         val tracks = withContext(Dispatchers.IO) { lib.attach(b.id, files) }
+        if (standalone) {
+            books = listOf(b) + books
+            filter = ""; shelf = ""
+            select(b)
+        }
         playback = Playback(tracks)
         mapper = null
         ms = b.audioMs.coerceIn(0, playback.total)
-        change(b.copy(audioTotalMs = playback.total))
+        change(b.copy(audioTotalMs = playback.total, audioMs = ms,
+            audioPercent = ms.toDouble() / playback.total, progressTs = if (ms != b.audioMs) now() else b.progressTs))
     }
 
     private suspend fun prepare(b: BookDoc): BookContent {
@@ -106,6 +116,7 @@ class State(val scope: CoroutineScope, val lib: Library) {
                 })
             }
         }
+        audioContent = c
         return c
     }
     fun read() = work("Открываю книгу…") {

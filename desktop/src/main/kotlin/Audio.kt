@@ -65,3 +65,14 @@ class Playback(val tracks: List<TrackEntity>) {
         return start
     }
 }
+
+fun newAudioBook(title: String): com.shoosman.bookapp.sync.BookDoc {
+    val stamp = now()
+    return com.shoosman.bookapp.sync.BookDoc(
+        id = uid(), title = title, author = "", annotation = "", sourceUrl = "",
+        addedAt = stamp, cover = null, series = "", seriesIndex = 0.0, genres = emptyList(),
+        metaTs = stamp, status = "want", rating = 0, notes = "", startedAt = 0, finishedAt = 0,
+        shelfTs = stamp, text = null, textTs = 0, textChar = 0, textPercent = 0.0,
+        audioMs = 0, audioPercent = 0.0, progressTs = 0, audioTotalMs = 0,
+        bookmarks = emptyList(), anchors = emptyList(), deleted = false)
+}

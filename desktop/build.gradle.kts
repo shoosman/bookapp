@@ -27,7 +27,10 @@ compose.desktop {
             packageName = "Chtets"
             packageVersion = "1.0.0"
             modules("java.net.http", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.charsets", "java.prefs", "jdk.unsupported")
-            macOS { bundleID = "com.shoosman.chtets" }
+            macOS {
+                bundleID = "com.shoosman.chtets"
+                iconFile.set(layout.buildDirectory.file("native/Chtets.icns"))
+            }
         }
     }
 }
@@ -48,6 +51,16 @@ kotlin.sourceSets.main {
 }
 
 if (System.getProperty("os.name").startsWith("Mac")) {
+    val artwork by tasks.registering(Exec::class) {
+        inputs.file("native/Icon.swift")
+        outputs.file(layout.buildDirectory.file("native/Chtets.icns"))
+        commandLine("bash", "-ec", """
+            mkdir -p build/native
+            xcrun swift native/Icon.swift build/native/Chtets.iconset
+            iconutil -c icns build/native/Chtets.iconset -o build/native/Chtets.icns
+        """.trimIndent())
+    }
+    tasks.matching { it.name == "createDistributable" || it.name == "packageDmg" }.configureEach { dependsOn(artwork) }
     val player = layout.buildDirectory.file("native/libChtetsAudio.dylib")
     val compilePlayer by tasks.registering(Exec::class) {
         inputs.file("native/Player.swift")

@@ -73,14 +73,14 @@ fun main() {
                 }
             }) {
             val frame = window
-            fun add(audioFiles: Boolean) {
+            fun add(audioFiles: Boolean, standalone: Boolean = false) {
                 val files = chooseFiles(frame, audioFiles)
                 if (files.isNotEmpty()) {
-                    if (audioFiles) state.attach(files) else state.openFiles(files)
+                    if (audioFiles) state.attach(files, standalone) else state.openFiles(files)
                 }
             }
             LaunchedEffect(Unit) {
-                frame.minimumSize = Dimension(950, 620)
+                frame.minimumSize = Dimension(950, 680)
                 state.load()
                 state.tick()
             }
@@ -97,7 +97,7 @@ fun main() {
                             val c = state.content
                             if (c != null) Reader(state, c, ::back)
                             else Row(Modifier.fillMaxSize()) {
-                                Sidebar(state) { add(false) }
+                                Sidebar(state, { add(false) }, { add(true, true) })
                                 if (state.shelf == "catalog") Catalog(state)
                                 else Books(state, { add(false) }, { add(true) })
                             }
@@ -117,7 +117,7 @@ fun Symbol(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun Sidebar(s: State, add: () -> Unit) {
+fun Sidebar(s: State, add: () -> Unit, newAudio: () -> Unit) {
     Column(Modifier.width(214.dp).fillMaxHeight().background(palette.surfaceVariant).padding(14.dp)) {
         Row(Modifier.padding(10.dp, 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.AutoStories, null, tint = palette.primary, modifier = Modifier.size(29.dp))
@@ -128,7 +128,10 @@ fun Sidebar(s: State, add: () -> Unit) {
             Icon(Icons.Default.Add, null, Modifier.size(20.dp))
             Text("Добавить книгу")
         }
-        Spacer(Modifier.height(16.dp))
+        TextButton(newAudio, Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Headphones, null, Modifier.size(18.dp))
+            Text("Добавить аудио", Modifier.padding(start = 6.dp))
+        }
         val active = s.books.filterNot { it.deleted }
         @Composable fun link(id: String, title: String, icon: ImageVector) {
             val selected = s.shelf == id

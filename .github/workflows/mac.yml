@@ -47,6 +47,15 @@ jobs:
         run: |
           dmg=$(find desktop/build/compose/binaries/main/dmg -name '*.dmg' -print -quit)
           hdiutil verify "$dmg"
+          app=desktop/build/compose/binaries/main/app/Chtets.app
+          test -s "$app/Contents/Resources/Chtets.icns"
+          "$app/Contents/MacOS/Chtets" >startup.log 2>&1 &
+          pid=$!
+          sleep 9
+          cat startup.log
+          kill -0 "$pid"
+          kill "$pid"
+          if grep -Eq 'Exception in thread|NoClassDefFoundError|UnsatisfiedLinkError' startup.log; then exit 1; fi
           cp "$dmg" Chtets-macOS-$(uname -m).dmg
       - uses: actions/upload-artifact@v4
         with:
