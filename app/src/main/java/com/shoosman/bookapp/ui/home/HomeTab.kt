@@ -1,6 +1,7 @@
 package com.shoosman.bookapp.ui.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import com.shoosman.bookapp.App
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -73,7 +79,14 @@ fun HomeTab(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Чтец", fontWeight = FontWeight.SemiBold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AutoStories, null, Modifier.size(29.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Чтец", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
                 actions = {
                     IconButton(enabled = !importer.busy, onClick = { importer.open() }) {
                         Icon(Icons.Filled.Add, "Добавить книгу", tint = MaterialTheme.colorScheme.primary)
@@ -96,20 +109,21 @@ fun HomeTab(
             return@Scaffold
         }
 
-        val reading = books.filter { it.status == BookStatus.READING }
+        val visible = remember(books) { App.instance.repo.seriesIndex(books).representatives(books) }
+        val reading = visible.filter { it.status == BookStatus.READING }
         val current = reading.filter { it.lastOpenedAt > 0 }.maxByOrNull { it.lastOpenedAt } ?: reading.firstOrNull()
         // Главная показывает превью полок, а не пытается отрисовать всю библиотеку.
         // Полный список и группировка циклов доступны во вкладке «Библиотека».
-        val shelves = remember(books) {
+        val shelves = remember(visible) {
             listOf(
                 Shelf("Читаю", BookStatus.READING,
-                    books.filter { it.status == BookStatus.READING && it.id != current?.id }.take(12)),
+                    visible.filter { it.status == BookStatus.READING && it.id != current?.id }.take(12)),
                 Shelf("Хочу прочитать", BookStatus.WANT,
-                    books.filter { it.status == BookStatus.WANT }.take(12)),
+                    visible.filter { it.status == BookStatus.WANT }.take(12)),
                 Shelf("Недавно добавленные", SHELF_RECENT,
-                    if (books.size > 4) books.sortedByDescending { it.addedAt }.take(12) else emptyList()),
+                    if (visible.size > 4) visible.sortedByDescending { it.addedAt }.take(12) else emptyList()),
                 Shelf("Прочитано", BookStatus.FINISHED,
-                    books.filter { it.status == BookStatus.FINISHED }
+                    visible.filter { it.status == BookStatus.FINISHED }
                         .sortedByDescending { it.finishedAt }.take(12)),
             ).filter { it.books.isNotEmpty() }
         }
@@ -159,7 +173,7 @@ private fun ContinueCard(
     val hasFiles = book.hasText || book.hasAudio
     Card(
         colors = CardDefaults.cardColors(containerColor = palette.surfaceContainerLow),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(onClickLabel = if (hasFiles) "Продолжить" else "О книге") { resumeLastMode() },
     ) {
@@ -170,7 +184,7 @@ private fun ContinueCard(
             Column(Modifier.weight(1f)) {
                 Text(if (hasFiles) "Продолжить" else "Читаю",
                     style = MaterialTheme.typography.labelMedium, color = palette.primary)
-                Text(book.title, style = MaterialTheme.typography.titleMedium,
+                Text(book.title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 23.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp).clickable { onOpenBook(book.id) })
                 if (book.author.isNotBlank()) {

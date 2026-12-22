@@ -54,6 +54,34 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
             true
         }
 
+    // Для ручного включения соавтора в чужой цикл сохраняем только локальную привязку.
+    // Название цикла и номер синхронизируются как обычные поля книги.
+    private val groupOverrides by lazy { ctx.getSharedPreferences("cycle_authors", Context.MODE_PRIVATE) }
+
+    internal fun seriesIndex(books: List<BookEntity>): SeriesIndex =
+        SeriesIndex(books, groupOverrides.all.mapValues { it.value.toString() })
+
+    internal fun detached(book: BookEntity) = book.series.isBlank() && groupOverrides.getString(book.uid, null) == "!"
+
+    internal suspend fun detachSeries(id: Long) {
+        updateMetadata(id) { book ->
+            groupOverrides.edit().putString(book.uid, "!").apply()
+            book.copy(series = "", seriesIndex = 0f, metaUpdatedAt = System.currentTimeMillis())
+        }
+    }
+
+    internal suspend fun assignSeries(id: Long, name: String, number: Float, selected: BookCycle?) {
+        require(name.isNotBlank() && number.isFinite() && number >= 0f)
+        updateMetadata(id) { book ->
+            val key = BookSearch.normalize(name)
+            val pin = selected?.key?.takeIf { it.substringBefore('|') == key }
+                ?: "$key|${authorKey(book.author)}"
+            groupOverrides.edit().putString(book.uid, pin).apply()
+            // Обновление записи нужно и при смене привязки между одноимёнными циклами.
+            book.copy(series = name.trim(), seriesIndex = number, metaUpdatedAt = System.currentTimeMillis())
+        }
+    }
+
     suspend fun book(id: Long): BookEntity? = dao.get(id)
     suspend fun tracks(id: Long): List<TrackEntity> = dao.tracks(id)
 
@@ -198,8 +226,6 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
                     dir = dir.absolutePath,
                     coverPath = coverFile(dir).takeIf { it.exists() }?.absolutePath,
                     audioTotalMs = infos.sumOf { it.durationMs },
-                    series = SeriesGuess.guess(title)?.series.orEmpty(),
-                    seriesIndex = SeriesGuess.guess(title)?.index ?: 0f,
                 ),
             )
             dao.insertTracks(infos.mapIndexed { i, a -> TrackEntity(bookId = bookId, idx = i, uri = a.uri.toString(), title = a.title, durationMs = a.durationMs) })
@@ -459,8 +485,7 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
         bookId: Long, title: String, author: String, sourceUrl: String, annotation: String,
         series: String, seriesIndex: Float,
     ) {
-        val b = dao.get(bookId) ?: return
-        dao.update(
+        updateMetadata(bookId) { b ->
             b.copy(
                 title = title.trim().ifBlank { b.title },
                 author = author.trim(),
@@ -468,9 +493,8 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
                 annotation = annotation.trim(),
                 series = series.trim(),
                 seriesIndex = if (series.isBlank()) 0f else seriesIndex,
-                metaUpdatedAt = System.currentTimeMillis(),
-            ),
-        )
+            )
+        }
     }
 
     /** Книга без файлов — для списка прочитанного или «хочу прочитать». */
@@ -487,20 +511,16 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
                 dir = dir.absolutePath,
                 coverPath = coverFile(dir).takeIf { it.exists() }?.absolutePath,
                 status = status,
-                series = info.series.trim().ifBlank { SeriesGuess.guess(info.title)?.series.orEmpty() },
-                seriesIndex = if (info.series.isNotBlank()) info.seriesIndex else SeriesGuess.guess(info.title)?.index ?: 0f,
+                series = info.series.trim(),
+                seriesIndex = info.seriesIndex,
                 startedAt = if (status == BookStatus.READING || status == BookStatus.FINISHED) now else 0L,
                 finishedAt = if (status == BookStatus.FINISHED) now else 0L,
             ),
         )
     }
 
-    /** Цикл из метаданных файла, а если их нет — из названия. */
-    private fun seriesOf(parsed: ParsedBook): Pair<String, Float> {
-        if (parsed.series.isNotBlank()) return parsed.series to parsed.seriesIndex
-        val g = SeriesGuess.guess(parsed.title) ?: return "" to 0f
-        return g.series to g.index
-    }
+    // Догадки остаются в SeriesIndex. Иначе имя тома мешает получить настоящий цикл с сайта.
+    private fun seriesOf(parsed: ParsedBook) = parsed.series to parsed.seriesIndex
 
     /** Новая книга по ссылке/вручную сразу с файлами. */
     suspend fun createWithFiles(

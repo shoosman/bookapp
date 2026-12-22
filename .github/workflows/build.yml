@@ -29,6 +29,13 @@ jobs:
       - name: Test book metadata
         run: bash gradlew :app:testDebugUnitTest --console=plain
 
+      - name: Check live book metadata
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        env:
+          CHTETS_CHECK_LITRES: '1'
+        run: bash gradlew :app:testDebugUnitTest --console=plain --tests '*.LitresMetadataTest.liveWhenEnabled' --tests '*.SeriesIndexTest.liveAuthorWhenEnabled' --info
+
       - name: Build release APK
         run: |
           chmod +x gradlew
@@ -59,13 +66,6 @@ jobs:
           path: out/Chtets-*.apk
           if-no-files-found: error
           retention-days: 14
-
-      - name: Check live Litres lookup
-        if: github.ref != 'refs/heads/main'
-        continue-on-error: true
-        env:
-          CHTETS_CHECK_LITRES: '1'
-        run: bash gradlew :app:testDebugUnitTest --console=plain --tests '*.LitresMetadataTest.liveWhenEnabled'
 
       # Релиз версии — для истории
       - name: Publish versioned release

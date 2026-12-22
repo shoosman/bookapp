@@ -48,20 +48,22 @@ object LinkImport {
             .get()
         val host = runCatching { URL(doc.location()).host.removePrefix("www.").lowercase() }.getOrDefault("")
 
-        var info = fromJsonLd(doc) ?: BookInfo()
-        info = info.fillFrom(fromMicrodata(doc))
-        info = info.fillFrom(fromMeta(doc))
-        info = siteFixes(host, doc, info)
-        info = info.copy(
+        val info = information(doc, host)
+        val cover = info.coverUrl.takeIf { it.isNotBlank() }?.let { runCatching { download(it, url) }.getOrNull() }
+        if (info.title.isBlank()) error("Не удалось найти название книги на этой странице. Заполните поля вручную.")
+        info.copy(cover = cover)
+    }
+
+    internal fun information(doc: Document, host: String): BookInfo {
+        val raw = (fromJsonLd(doc) ?: BookInfo()).fillFrom(fromMicrodata(doc)).fillFrom(fromMeta(doc))
+        val info = siteFixes(host, doc, raw)
+        return info.copy(
             title = cleanTitle(info.title, info.author),
             author = cleanAuthor(info.author),
             annotation = info.annotation.trim().take(4000),
             url = doc.location(),
             coverUrl = info.coverUrl.let { if (it.isNotBlank()) absolute(doc, it) else it },
         )
-        val cover = info.coverUrl.takeIf { it.isNotBlank() }?.let { runCatching { download(it, url) }.getOrNull() }
-        if (info.title.isBlank()) error("Не удалось найти название книги на этой странице. Заполните поля вручную.")
-        info.copy(cover = cover)
     }
 
     private fun BookInfo.fillFrom(other: BookInfo?): BookInfo {
@@ -167,9 +169,10 @@ object LinkImport {
         fun text(sel: String) = doc.select(sel).joinToString(", ") { it.text().trim() }.trim()
         return when {
             host.endsWith("author.today") -> info.copy(
-                title = text("h1.book-title, .book-meta-panel h1").ifBlank { info.title },
-                author = text(".book-authors span[itemprop=author] a, .book-authors a").ifBlank { info.author },
-                annotation = text(".annotation .rich-content").ifBlank { info.annotation },
+                title = text("h1.card-title, h1.book-title, .book-meta-panel h1").ifBlank { info.title },
+                author = text(".card-author [itemprop=author] a, .book-authors span[itemprop=author] a, .book-authors a").ifBlank { info.author },
+                annotation = text(".card-description .rich-text-content, .annotation .rich-content").ifBlank { info.annotation },
+                coverUrl = doc.selectFirst("img.cover-image")?.absUrl("src").orEmpty().ifBlank { info.coverUrl },
             )
             host.endsWith("fantlab.ru") -> info.copy(
                 title = text("h1 [itemprop=name], h1").ifBlank { info.title },
