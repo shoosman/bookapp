@@ -631,14 +631,32 @@ private fun BookSheet(
     onOpenBook: (Long) -> Unit,
 ) {
     val repo = App.instance.repo
-    val scope = rememberCoroutineScope()
     val author = e.authors.joinToString(", ")
     val books by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val existing = books.firstOrNull {
         CoverFinder.norm(it.title) == CoverFinder.norm(e.title) &&
             CoverFinder.norm(it.author).contains(CoverFinder.norm(e.authors.firstOrNull().orEmpty()).split(' ').lastOrNull().orEmpty())
     }
+    // Сначала файл и OPDS, затем недостающие данные из Литреса.
+    suspend fun completeImport(id: Long, useCatalogTitle: Boolean = false) {
+        repo.updateMetadata(id) { book ->
+            book.copy(
+                title = if (useCatalogTitle || book.title.isBlank() || book.title == "Без названия")
+                    e.title.ifBlank { book.title } else book.title,
+                author = book.author.ifBlank { author },
+                annotation = book.annotation.ifBlank { e.summary },
+                genres = book.genres.ifBlank { e.genres.joinToString("; ") },
+                series = book.series.ifBlank { e.series },
+                seriesIndex = if (book.seriesIndex == 0f &&
+                    (book.series.isBlank() || CoverFinder.norm(book.series) == CoverFinder.norm(e.series)))
+                    e.seriesIndex else book.seriesIndex,
+            )
+        }
+        App.instance.enricher.schedule(id)
+    }
+
     var adding by remember { mutableStateOf(false) }
+    var addError by remember { mutableStateOf<String?>(null) }
     var replacementAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun askBeforeReplacing(files: List<Pair<String, String>>, action: () -> Unit) {
         val hasNewAudio = files.any { (type, url) ->
@@ -693,26 +711,30 @@ private fun BookSheet(
                     enabled = !adding,
                     onClick = {
                         adding = true
-                        scope.launch {
-                            val cover = withContext(Dispatchers.IO) { e.coverUrl?.let { download(it) } }
-                            val id = repo.createManual(
-                                BookInfo(
-                                    title = e.title, author = author, annotation = e.summary,
-                                    cover = cover, series = e.series, seriesIndex = e.seriesIndex,
-                                ),
-                                BookStatus.WANT,
-                            )
-                            if (e.genres.isNotEmpty()) {
-                                repo.dao.get(id)?.let { nb -> repo.dao.update(nb.copy(genres = e.genres.joinToString("; "))) }
+                        addError = null
+                        repo.appScope.launch {
+                            try {
+                                val cover = e.coverUrl?.let { download(it) }
+                                val id = repo.createManual(
+                                    BookInfo(
+                                        title = e.title, author = author, annotation = e.summary,
+                                        cover = cover, series = e.series, seriesIndex = e.seriesIndex,
+                                    ),
+                                    BookStatus.WANT,
+                                )
+                                completeImport(id)
+                            } catch (ex: kotlinx.coroutines.CancellationException) {
+                                throw ex
+                            } catch (ex: Exception) {
+                                addError = ErrorText.ru(ex, "Не удалось добавить книгу")
+                            } finally {
+                                adding = false
                             }
-                            // Остальное (обложка, цикл, жанры Литреса) — с Литреса
-                            App.instance.enricher.enrichOne(id)
-                            CrashLog.note("Каталог: добавлена книга в «Хочу прочитать»")
-                            adding = false
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (adding) "Добавляю…" else "Хочу прочитать") }
+                addError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
 
             // Флибуста: только фактически объявленные каталогом ссылки на файлы.
@@ -763,6 +785,7 @@ private fun BookSheet(
                             ) {}
                             bookId = result.bookId
                         }
+                        bookId?.let { completeImport(it, useCatalogTitle = existing == null && files.none { file -> file == textFile }) }
                     }
                     dl = outcome.fold({ "Добавлено в библиотеку" }, { ErrorText.ru(it, "Не удалось скачать") })
                 }
@@ -785,12 +808,7 @@ private fun BookSheet(
                         } else {
                             repo.createFromAudio(uris).bookId
                         }
-                        if (existing == null) repo.dao.get(id)?.let { created ->
-                            repo.dao.update(created.copy(
-                                title = e.title,
-                                author = author.ifBlank { created.author },
-                            ))
-                        }
+                        completeImport(id, useCatalogTitle = existing == null)
                     }
                     dl = outcome.fold({ "Аудиокнига добавлена" }, { ErrorText.ru(it, "Не удалось скачать главы") })
                 }

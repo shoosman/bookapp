@@ -35,8 +35,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -194,7 +196,7 @@ fun LibraryTab(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
-                        Text("Библиотека")
+                        Text("Библиотека", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     }
                 },
                 actions = {
@@ -205,38 +207,36 @@ fun LibraryTab(
                     } else {
                         IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Поиск") }
                     }
-                    Box {
-                        IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Сортировка") }
-                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                            sorts.forEachIndexed { i, label ->
+                    if (!searching) {
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Сортировка") }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                sorts.forEachIndexed { i, label ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        leadingIcon = { if (i == sort) Icon(Icons.Filled.Check, null) },
+                                        onClick = { sort = i; sortMenu = false },
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = { Text(label) },
-                                    leadingIcon = { if (i == sort) Icon(Icons.Filled.Check, null) },
-                                    onClick = { sort = i; sortMenu = false },
+                                    text = { Text("Освободить место: прочитанные") },
+                                    enabled = !cleaning && books.orEmpty().any {
+                                        it.status == BookStatus.FINISHED && (it.hasText || it.hasAudio)
+                                    },
+                                    onClick = { sortMenu = false; confirmCleanup = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Циклы вместе") },
+                                    leadingIcon = { Checkbox(checked = grouped, onCheckedChange = null) },
+                                    onClick = { grouped = !grouped; sortMenu = false },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text("Освободить место: прочитанные") },
-                                enabled = !cleaning && books.orEmpty().any {
-                                    it.status == BookStatus.FINISHED && (it.hasText || it.hasAudio)
-                                },
-                                onClick = { sortMenu = false; confirmCleanup = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Циклы вместе") },
-                                leadingIcon = { Checkbox(checked = grouped, onCheckedChange = null) },
-                                onClick = { grouped = !grouped; sortMenu = false },
-                            )
+                        }
+                        IconButton(enabled = !importer.busy, onClick = { importer.open() }) {
+                            Icon(Icons.Filled.Add, "Добавить книгу", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 },
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { importer.open() },
-                icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text(if (importer.busy) "Добавляю…" else "Добавить") },
             )
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -274,56 +274,64 @@ fun LibraryTab(
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (importer.busy || cleaning) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                (listOf(SHELF_ALL) + BookStatus.ordered).forEach { s ->
-                    val count = if (s == SHELF_ALL) all.size else shelfCounts[s] ?: 0
-                    FilterChip(
-                        selected = shelf == s,
-                        onClick = { onShelfChange(s) },
-                        label = { Text((if (s == SHELF_ALL) "Все" else BookStatus.label(s)) + " · $count") },
-                    )
-                }
-                FilterChip(
-                    selected = downloadedOnly,
-                    onClick = { downloadedOnly = !downloadedOnly },
-                    label = { Text("Скачанные · $downloadedCount") },
-                    leadingIcon = { if (downloadedOnly) Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) },
-                )
-            }
-
-            // Жанры и их частоты уже посчитаны выше и кешированы.
-            if (genres.isNotEmpty()) {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    FilterChip(
-                        selected = genre.isNotEmpty(),
-                        onClick = { genreMenu = true },
-                        label = { Text(if (genre.isEmpty()) "Жанр: все" else "Жанр: $genre") },
-                        trailingIcon = {
-                            if (genre.isNotEmpty()) Icon(Icons.Filled.Close, "Сбросить жанр", Modifier.size(16.dp).clickable { genre = "" })
-                        },
-                    )
+            val palette = MaterialTheme.colorScheme
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(onClick = { genreMenu = true }) {
+                        Icon(Icons.Filled.Tune, "Жанры и скачанные книги",
+                            tint = if (downloadedOnly || genre.isNotBlank()) palette.primary else palette.onSurfaceVariant)
+                    }
                     DropdownMenu(expanded = genreMenu, onDismissRequest = { genreMenu = false }) {
-                        DropdownMenuItem(text = { Text("Все жанры") }, onClick = { genre = ""; genreMenu = false })
-                        genres.forEach { (g, n) ->
-                            DropdownMenuItem(
-                                text = { Text("$g · $n") },
-                                leadingIcon = { if (g == genre) Icon(Icons.Filled.Check, null) },
-                                onClick = { genre = g; genreMenu = false },
-                            )
+                        DropdownMenuItem(
+                            text = { Text("Скачанные · $downloadedCount") },
+                            leadingIcon = { Checkbox(checked = downloadedOnly, onCheckedChange = null) },
+                            onClick = { downloadedOnly = !downloadedOnly; genreMenu = false },
+                        )
+                        if (genres.isNotEmpty()) {
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Все жанры") },
+                                leadingIcon = { if (genre.isEmpty()) Icon(Icons.Filled.Check, null) },
+                                onClick = { genre = ""; genreMenu = false })
+                            genres.forEach { (g, n) ->
+                                DropdownMenuItem(text = { Text("$g · $n") },
+                                    leadingIcon = { if (g == genre) Icon(Icons.Filled.Check, null) },
+                                    onClick = { genre = g; genreMenu = false })
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    (listOf(SHELF_ALL) + BookStatus.ordered).forEach { s ->
+                        val count = if (s == SHELF_ALL) all.size else shelfCounts[s] ?: 0
+                        val selected = if (q.isNotBlank()) s == SHELF_ALL else shelf == s
+                        TextButton(
+                            onClick = { query = ""; searching = false; onShelfChange(s) },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = if (selected) palette.primary else palette.onSurfaceVariant,
+                                containerColor = if (selected) palette.primary.copy(alpha = 0.09f) else Color.Transparent,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                        ) {
+                            Text((if (s == SHELF_ALL) "Все" else BookStatus.label(s)) + "  $count",
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
                 }
             }
-
-
+            if (downloadedOnly || genre.isNotEmpty()) {
+                TextButton(onClick = { downloadedOnly = false; genre = "" }, modifier = Modifier.padding(start = 8.dp)) {
+                    Text(listOfNotNull("Скачанные".takeIf { downloadedOnly }, genre.takeIf { it.isNotEmpty() })
+                        .joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.Close, "Сбросить фильтры", Modifier.size(16.dp))
+                }
+            }
+            HorizontalDivider(color = palette.outlineVariant.copy(alpha = 0.45f))
             if (shown.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
                         when {
-                            all.isEmpty() -> "Здесь пока пусто.\nНажмите «Добавить» и выберите файл книги или аудиокниги."
+                            all.isEmpty() -> "Здесь пока пусто.\nНажмите «+» и выберите файл книги или аудиокниги."
                             q.isNotEmpty() -> "Ничего не найдено"
                             else -> "На этой полке пока нет книг"
                         },
@@ -333,7 +341,7 @@ fun LibraryTab(
                     )
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     for (e in entries) {
                         when (e) {
                             is Single -> item(key = e.key) { BookRow(e.book, showSeries = true) { onOpenBook(e.book.id) } }
@@ -393,7 +401,7 @@ private fun SeriesRow(group: SeriesGroup, open: Boolean, onToggle: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Стопка обложек: первая книга цикла сверху
@@ -403,7 +411,7 @@ private fun SeriesRow(group: SeriesGroup, open: Boolean, onToggle: () -> Unit) {
             val first = group.books.first()
             Cover(first.title, first.author, first.coverPath, Modifier.offset(0.dp, 4.dp).shadow(3.dp).size(56.dp, 80.dp))
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (group.author.isNotBlank()) {
@@ -449,7 +457,7 @@ private fun BookRow(book: BookEntity, showSeries: Boolean, nested: Boolean = fal
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(start = if (nested) 12.dp else 16.dp, end = 16.dp, top = if (nested) 6.dp else 10.dp, bottom = if (nested) 6.dp else 10.dp),
+            .padding(start = if (nested) 12.dp else 16.dp, end = 16.dp, top = if (nested) 5.dp else 8.dp, bottom = if (nested) 5.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (nested) {
@@ -462,7 +470,7 @@ private fun BookRow(book: BookEntity, showSeries: Boolean, nested: Boolean = fal
             )
             Spacer(Modifier.width(10.dp))
         }
-        Cover(book.title, book.author, book.coverPath, if (nested) Modifier.size(44.dp, 64.dp) else Modifier.size(56.dp, 80.dp))
+        Cover(book.title, book.author, book.coverPath, if (nested) Modifier.size(40.dp, 58.dp) else Modifier.size(52.dp, 76.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -489,22 +497,20 @@ private fun BookRow(book: BookEntity, showSeries: Boolean, nested: Boolean = fal
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val tint = MaterialTheme.colorScheme.onSurfaceVariant
-                if (book.hasText) Icon(Icons.AutoMirrored.Filled.MenuBook, "Есть текст", Modifier.size(16.dp), tint = tint)
-                if (book.hasAudio) Icon(Icons.Filled.Headphones, "Есть аудио", Modifier.size(16.dp), tint = tint)
-                if (book.hasText || book.hasAudio) {
-                    Text("Скачано", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary)
-                }
-                if (book.rating > 0) {
-                    Icon(Icons.Filled.Star, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
-                    Text("${book.rating}", style = MaterialTheme.typography.labelMedium, color = tint)
-                }
-                if (book.progress > 0f) {
-                    LinearProgressIndicator(progress = { book.progress }, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                    Text("${(book.progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = tint)
+            if (book.hasText || book.hasAudio || book.rating > 0 || book.progress > 0f) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (book.hasText) Icon(Icons.AutoMirrored.Filled.MenuBook, "Есть текст", Modifier.size(16.dp), tint = tint)
+                    if (book.hasAudio) Icon(Icons.Filled.Headphones, "Есть аудио", Modifier.size(16.dp), tint = tint)
+                    if (book.rating > 0) {
+                        Icon(Icons.Filled.Star, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                        Text("${book.rating}", style = MaterialTheme.typography.labelMedium, color = tint)
+                    }
+                    if (book.progress > 0f) {
+                        LinearProgressIndicator(progress = { book.progress }, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                        Text("${(book.progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = tint)
+                    }
                 }
             }
         }

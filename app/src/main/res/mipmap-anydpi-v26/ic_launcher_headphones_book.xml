@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_icon_headphones_book_bg" />
-    <foreground android:drawable="@drawable/ic_icon_headphones_book_fg" />
+    <foreground>
+        <inset android:drawable="@drawable/chtets_book" android:inset="15%" />
+    </foreground>
     <monochrome android:drawable="@drawable/ic_icon_headphones_book_fg" />
 </adaptive-icon>

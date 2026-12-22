@@ -1,6 +1,7 @@
 package com.shoosman.bookapp.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.StatFs
@@ -33,7 +34,7 @@ class ImportResult(val bookId: Long, val notice: String?)
 
 typealias OnProgress = (ImportProgress) -> Unit
 
-class BookRepository(private val ctx: Context, db: AppDatabase) {
+class BookRepository(private val ctx: Context, private val db: AppDatabase) {
 
     val dao: BookDao = db.bookDao()
 
@@ -42,6 +43,16 @@ class BookRepository(private val ctx: Context, db: AppDatabase) {
 
     private val booksDir = File(ctx.filesDir, "books").apply { mkdirs() }
     private var cached: Pair<String, BookContent>? = null
+
+    /** Читаем актуальную строку и меняем её в одной транзакции после ответа сети. */
+    internal suspend fun updateMetadata(id: Long, transform: (BookEntity) -> BookEntity): Boolean =
+        db.withTransaction {
+            val current = dao.get(id)?.takeUnless { it.deleted } ?: return@withTransaction false
+            val updated = transform(current)
+            if (updated == current) return@withTransaction false
+            dao.update(updated.copy(metaUpdatedAt = System.currentTimeMillis()))
+            true
+        }
 
     suspend fun book(id: Long): BookEntity? = dao.get(id)
     suspend fun tracks(id: Long): List<TrackEntity> = dao.tracks(id)

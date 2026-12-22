@@ -30,7 +30,8 @@ object LitresMeta {
 
     /** id книги из ссылки вида …/trinadcatyy-68829765/ */
     fun idFromUrl(url: String): Long? {
-        if (!url.contains("litres.")) return null
+        val host = runCatching { java.net.URI(url).host?.lowercase() }.getOrNull() ?: return null
+        if (host != "litres.ru" && !host.endsWith(".litres.ru") && host != "litres.com" && !host.endsWith(".litres.com")) return null
         return Regex("""-(\d{5,})/?(?:[?#].*)?$""").find(url)?.groupValues?.get(1)?.toLongOrNull()
     }
 
@@ -38,6 +39,44 @@ object LitresMeta {
         val json = get("$API/arts/$id") ?: return null
         val data = JSONObject(json).optJSONObject("payload")?.optJSONObject("data") ?: return null
         return parseArt(data, full = true)
+    }
+
+    /** Автозаполнение допускает только уверенное совпадение книги и тома. */
+    fun lookup(title: String, author: String, url: String, index: Float): Art? {
+        idFromUrl(url)?.let { return art(it) }
+        if (title.isBlank() || title == "Без названия") return null
+        val queries = linkedSetOf(title)
+        val guessed = SeriesGuess.guess(title)
+        if (guessed != null) queries.add(guessed.series + " " + SeriesGuess.format(guessed.index))
+        else if (index > 0) queries.add(title + " " + SeriesGuess.format(index))
+        val checked = hashSetOf<Long>()
+        for (query in queries) {
+            val id = CoverFinder.litresId(query, author) ?: continue
+            if (!checked.add(id)) continue
+            val candidate = art(id) ?: continue
+            if (matches(title, author, index, candidate)) return candidate
+        }
+        return null
+    }
+
+    private val volume = Regex("""(?:^| )(?:том|книга|часть|т|кн) (\d+)(?: |$)""")
+    internal fun matches(title: String, author: String, index: Float, art: Art): Boolean {
+        val wanted = CoverFinder.norm(title)
+        val found = CoverFinder.norm(art.title)
+        if (wanted.isBlank() || found.isBlank()) return false
+        val authorWords = CoverFinder.norm(author.substringBefore(',')).split(' ').filter { it.length > 1 }
+        val candidates = CoverFinder.norm(art.authors).split(' ')
+        if (authorWords.isNotEmpty() && authorWords.any { it !in candidates }) return false
+        fun number(s: String) = volume.find(s)?.groupValues?.get(1)?.toFloatOrNull()
+            ?: s.substringAfterLast(' ').toFloatOrNull()
+        val wantNumber = SeriesGuess.guess(title)?.index ?: number(wanted) ?: index.takeIf { it > 0 }
+        val foundNumber = SeriesGuess.guess(art.title)?.index ?: number(found) ?: art.seriesOrder.takeIf { it > 0 }
+        if (index > 0 && art.seriesOrder > 0 && index != art.seriesOrder) return false
+        if (wantNumber != null && foundNumber != null && wantNumber != foundNumber) return false
+        if (wanted == found) return true
+        if (authorWords.isEmpty()) return false
+        fun stem(s: String) = volume.replace(s, " ").trim().replace(Regex(""" \d+$"""), "").trim()
+        return stem(wanted) == stem(found) && (wantNumber ?: 1f) == (foundNumber ?: 1f)
     }
 
     /** Все тома цикла: один на номер, текст предпочтительнее аудио. */
@@ -60,7 +99,7 @@ object LitresMeta {
             .sortedWith(compareBy({ if (it.seriesOrder > 0f) it.seriesOrder else Float.MAX_VALUE }, { it.title }))
     }
 
-    private fun parseArt(o: JSONObject, full: Boolean): Art? {
+    internal fun parseArt(o: JSONObject, full: Boolean): Art? {
         val id = o.optLong("id").takeIf { it > 0 } ?: return null
         val persons = o.optJSONArray("persons") ?: JSONArray()
         val authors = (0 until persons.length()).mapNotNull { persons.optJSONObject(it) }
@@ -77,13 +116,13 @@ object LitresMeta {
         }
         val series = o.optJSONArray("series")?.optJSONObject(0)
         val annotation = if (full) {
-            o.optString("html_annotation").ifBlank { o.optString("html_annotation_litres") }
-                .takeIf { it.isNotBlank() && it != "null" }
+            listOf("html_annotation", "html_annotation_litres", "annotation")
+                .firstNotNullOfOrNull { key -> o.optString(key).takeIf { it.isNotBlank() && it != "null" } }
                 ?.let { html -> Jsoup.parse(html.replace("</p>", "</p>\n")).wholeText().lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n") }
                 .orEmpty()
         } else ""
         val type = o.optInt("art_type", -1)
-        val url = o.optString("url")
+        val url = o.optString("url").takeUnless { it.isBlank() || it == "null" } ?: "/$id/"
         return Art(
             id = id,
             title = o.optString("title"),

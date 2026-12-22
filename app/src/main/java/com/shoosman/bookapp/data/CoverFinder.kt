@@ -33,7 +33,7 @@ object CoverFinder {
     /** id книги на Литресе по названию и автору. */
     fun litresId(title: String, author: String): Long? {
         val surname = surname(author)
-        for (q in titleVariants(title)) {
+        for (q in listOf(title.trim()).plus(titleVariants(title)).distinct()) {
             litresMatch(q, surname)?.let { return it.optLong("id").takeIf { id -> id > 0 } }
         }
         return null
@@ -121,7 +121,7 @@ object CoverFinder {
                     if (p.optString("role") == "author") add(p.optString("full_name"))
                 }
             }.joinToString(" ")
-            if (surname.isNotBlank() && !norm(authors).contains(surname)) continue
+            if (surname.isNotBlank() && surname !in norm(authors).split(' ')) continue
             val score = titleScore(query, inst.optString("title"))
             if (score > 0) candidates.add(score to inst)
         }
@@ -186,6 +186,12 @@ object CoverFinder {
         val q = norm(query)
         val f = norm(found)
         if (q.isEmpty() || f.isEmpty()) return 0
+        val volume = Regex("""(?:том|книга|часть|кн|т) (\d+)\b""")
+        fun number(text: String) = volume.find(text)?.groupValues?.get(1) ?: text.substringAfterLast(' ').toIntOrNull()?.toString()
+        val wanted = number(q)
+        val foundVolume = number(f)
+        if (wanted != null && foundVolume != null && wanted != foundVolume) return 0
+        if (wanted != null && wanted == foundVolume && volume.replace(q, "\$1") == volume.replace(f, "\$1")) return 100
         return when {
             f == q -> 100
             f.startsWith("$q ") -> 60 + if ((" " + f.removePrefix(q).trim() + " ").contains(" 1 ")) 20 else 0

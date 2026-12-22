@@ -11,6 +11,9 @@ import androidx.compose.material.icons.outlined.Settings
 import com.shoosman.bookapp.ui.catalog.CatalogScreen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -59,26 +62,38 @@ fun MainScreen(
         bottomBar = {
             Column {
                 MiniPlayer(onOpen = onListen, skipBackSec = settings.skipBackSec, insetBottom = false)
-                NavigationBar {
+                val palette = MaterialTheme.colorScheme
+                val navColors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = palette.primary,
+                    selectedTextColor = palette.primary,
+                    indicatorColor = palette.primary.copy(alpha = 0.09f),
+                    unselectedIconColor = palette.onSurfaceVariant,
+                    unselectedTextColor = palette.onSurfaceVariant,
+                )
+                NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp) {
                     NavigationBarItem(
+                        colors = navColors,
                         selected = tab == 0,
                         onClick = { tab = 0 },
                         icon = { Icon(Icons.Outlined.Home, null) },
                         label = { Text("Главная") },
                     )
                     NavigationBarItem(
+                        colors = navColors,
                         selected = tab == 1,
                         onClick = { tab = 1 },
                         icon = { Icon(Icons.AutoMirrored.Outlined.LibraryBooks, null) },
                         label = { Text("Библиотека") },
                     )
                     NavigationBarItem(
+                        colors = navColors,
                         selected = tab == 2,
                         onClick = { tab = 2 },
                         icon = { Icon(Icons.Outlined.Explore, null) },
                         label = { Text("Каталог") },
                     )
                     NavigationBarItem(
+                        colors = navColors,
                         selected = tab == 3,
                         onClick = { tab = 3 },
                         icon = { Icon(Icons.Outlined.Settings, null) },

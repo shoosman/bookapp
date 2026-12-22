@@ -2,7 +2,11 @@ package com.shoosman.bookapp.data
 
 import android.content.Context
 import com.shoosman.bookapp.CrashLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +28,27 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
     private val prefs get() = ctx.getSharedPreferences("enrich", Context.MODE_PRIVATE)
 
     fun needs(b: BookEntity): Boolean =
-        !b.deleted && (b.coverPath == null || b.genres.isBlank() || b.series.isBlank() || b.seriesIndex == 0f || b.annotation.isBlank())
+        !b.deleted && (b.author.isBlank() || b.coverPath == null || b.genres.isBlank() || b.series.isBlank() || b.seriesIndex == 0f || b.annotation.isBlank())
+
+    private val slots = Semaphore(2)
+    private val active = MutableStateFlow<Set<Long>>(emptySet())
+    val looking: StateFlow<Set<Long>> = active
+
+    /** Запускается после последнего шага импорта. Не зависит от времени жизни экрана. */
+    fun schedule(id: Long) {
+        repo.appScope.launch {
+            try {
+                slots.withPermit {
+                    val book = repo.dao.get(id) ?: return@withPermit
+                    if (needs(book) && !isCyclePlaceholder(book)) enrichOne(id, automatic = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CrashLog.note("Дополнение книги: ${e.javaClass.simpleName}")
+            }
+        }
+    }
 
     /** Запись-цикл с «Полки 18+»: в ней описан весь цикл, а не один том. */
     private fun isCyclePlaceholder(b: BookEntity) =
@@ -50,64 +74,65 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
     }
 
     /** true — что-то нашлось и сохранилось. */
-    suspend fun enrichOne(bookId: Long): Boolean = withContext(Dispatchers.IO) {
-        val b = repo.dao.get(bookId) ?: return@withContext false
+    suspend fun enrichOne(bookId: Long, automatic: Boolean = false): Boolean {
+        synchronized(active) {
+            if (bookId in active.value) return false
+            active.update { it + bookId }
+        }
+        try {
+            return fetchMissing(bookId, automatic)
+        } finally {
+            active.update { it - bookId }
+        }
+    }
+
+    private suspend fun fetchMissing(bookId: Long, automatic: Boolean) = withContext(Dispatchers.IO) {
+        val b = repo.dao.get(bookId)?.takeUnless { it.deleted } ?: return@withContext false
         val errors = ArrayList<String>()
         fun <T> attempt(source: String, block: () -> T?): T? = try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errors.add("$source: " + com.shoosman.bookapp.ErrorText.ru(e))
             null
         }
-        val artId = LitresMeta.idFromUrl(b.sourceUrl) ?: attempt("Литрес") { CoverFinder.litresId(b.title, b.author) }
-        val art = artId?.let { id -> attempt("Литрес") { LitresMeta.art(id) } }
-        var cover: ByteArray? = null
-        if (b.coverPath == null) {
-            cover = art?.let { a ->
-                CoverFinder.download(a.coverUrl).also { if (it == null) errors.add("Литрес: обложка нашлась, но не скачалась") }
-            }
-                ?: attempt("Author.Today") { CoverFinder.fromAuthorToday(b.title, b.author)?.cover }
+        val art = attempt("Литрес") { LitresMeta.lookup(b.title, b.author, b.sourceUrl, b.seriesIndex) }
+        fun sameBook(now: BookEntity) = now.uid == b.uid && now.title == b.title &&
+            now.author == b.author && now.sourceUrl == b.sourceUrl &&
+            now.series == b.series && now.seriesIndex == b.seriesIndex
+
+        val series = if (art != null && art.seriesName.isNotBlank() && b.series.isBlank())
+            canonicalSeries(art.seriesName, b.author.ifBlank { art.authors }) else ""
+        // Сразу показываем аннотацию, не ждём отдельной загрузки картинки.
+        val changed = art != null && repo.updateMetadata(bookId) { now ->
+            if (!sameBook(now)) now else now.fillMissing(art, series)
+        }
+        if (b.coverPath != null) return@withContext changed
+        val litresCover = art?.let { a ->
+            attempt("Литрес") { CoverFinder.download(a.coverUrl) }
+                .also { if (it == null) errors.add("Литрес: не удалось скачать обложку") }
+        }
+        val cover = litresCover ?: if (automatic) null else
+            attempt("Author.Today") { CoverFinder.fromAuthorToday(b.title, b.author)?.cover }
                 ?: attempt("Фантлаб") { CoverFinder.fromFantlab(b.title, b.author)?.cover }
-            setCoverStatus(
-                b.uid,
-                when {
-                    cover != null -> null
-                    errors.isNotEmpty() -> CoverStatus(false, errors.joinToString("\n"), System.currentTimeMillis())
-                    else -> CoverStatus(true, "Не нашлась ни на Литресе, ни на Author.Today, ни на Фантлабе.", System.currentTimeMillis())
-                },
-            )
+        if (cover == null) {
+            if (!automatic) setCoverStatus(b.uid, if (errors.isNotEmpty())
+                CoverStatus(false, errors.joinToString("\n"), System.currentTimeMillis())
+            else CoverStatus(true, "Обложка не найдена.", System.currentTimeMillis()))
+            return@withContext changed
         }
-        if (art == null && cover == null) return@withContext false
-
-        val fresh = repo.dao.get(bookId) ?: return@withContext false
-        var n = fresh
-        if (cover != null && n.coverPath == null) {
-            val f = repo.coverFile(File(n.dir).apply { mkdirs() })
-            f.writeBytes(cover)
-            n = n.copy(coverPath = f.absolutePath)
+        val expected = if (art == null) b else b.fillMissing(art, series)
+        val saved = repo.updateMetadata(bookId) { now ->
+            if (now.uid != expected.uid || now.coverPath != null || now.title != expected.title ||
+                now.author != expected.author || now.sourceUrl != expected.sourceUrl ||
+                now.series != expected.series || now.seriesIndex != expected.seriesIndex) return@updateMetadata now
+            val file = repo.coverFile(File(now.dir).apply { mkdirs() })
+            if (!file.exists()) file.writeBytes(cover)
+            now.copy(coverPath = file.absolutePath)
         }
-        if (art != null) {
-            if (n.genres.isBlank() && art.genres.isNotEmpty()) n = n.copy(genres = art.genres.joinToString("; "))
-            if (n.annotation.isBlank() && art.annotation.isNotBlank()) n = n.copy(annotation = art.annotation.take(4000))
-            if (n.sourceUrl.isBlank()) n = n.copy(sourceUrl = art.pageUrl)
-            if (art.seriesName.isNotBlank()) {
-                if (n.series.isBlank()) {
-                    n = n.copy(series = canonicalSeries(art.seriesName, n.author), seriesIndex = art.seriesOrder)
-                } else if (n.seriesIndex == 0f && art.seriesOrder > 0f && sameSeries(n.series, art.seriesName, n.title)) {
-                    n = n.copy(seriesIndex = art.seriesOrder)
-                }
-            }
-        }
-        if (n == fresh) return@withContext false
-        repo.dao.update(n.copy(metaUpdatedAt = System.currentTimeMillis()))
-        true
-    }
-
-    /** Наш цикл и цикл Литреса — один и тот же (с поправкой на написание). */
-    private fun sameSeries(ours: String, theirs: String, title: String): Boolean {
-        val a = CoverFinder.norm(ours)
-        val b = CoverFinder.norm(theirs)
-        return a == b || a.contains(b) || b.contains(a) || CoverFinder.norm(title).startsWith(a)
+        if (saved) setCoverStatus(b.uid, null)
+        saved || changed
     }
 
     /** Если у автора уже есть такой цикл с другим написанием — берём его, чтобы книги собрались в одну группу. */
@@ -132,7 +157,7 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
         vols.map { v ->
             val owned = mine.firstOrNull { m ->
                 CoverFinder.norm(m.title) == CoverFinder.norm(v.title) ||
-                    (m.series.isNotBlank() && sameSeries(m.series, art.seriesName, m.title) && m.seriesIndex == v.seriesOrder && v.seriesOrder > 0f &&
+                    (m.series.isNotBlank() && sameSeries(m.series, art.seriesName) && m.seriesIndex == v.seriesOrder && v.seriesOrder > 0f &&
                         CoverFinder.norm(m.author).contains(CoverFinder.norm(b.author.substringBefore(',')).split(' ').last()))
             }
             Volume(v, owned?.id ?: if (v.id == artId) b.id else null)
@@ -155,6 +180,7 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
                 BookStatus.WANT,
             )
             repo.dao.get(id)?.let { nb -> if (b.genres.isNotBlank()) repo.dao.update(nb.copy(genres = b.genres)) }
+            schedule(id)
             added++
             delay(150)
         }
@@ -217,4 +243,25 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
     companion object {
         private const val KEY_AUTO_DONE = "auto_v2_done"
     }
+}
+
+/** Не заменяем данные из файла, каталога и ручного редактора. */
+internal fun BookEntity.fillMissing(art: LitresMeta.Art, canonical: String = ""): BookEntity {
+    val name = series.ifBlank { canonical.ifBlank { art.seriesName } }
+    val compatible = series.isBlank() || sameSeries(series, art.seriesName)
+    return copy(
+        author = author.ifBlank { art.authors },
+        annotation = annotation.ifBlank { art.annotation.take(4000) },
+        genres = genres.ifBlank { art.genres.joinToString("; ") },
+        sourceUrl = sourceUrl.ifBlank { art.pageUrl },
+        series = name,
+        seriesIndex = if (seriesIndex == 0f && name.isNotBlank() && compatible && art.seriesOrder > 0f)
+            art.seriesOrder else seriesIndex,
+    )
+}
+
+private fun sameSeries(ours: String, theirs: String): Boolean {
+    val a = CoverFinder.norm(ours)
+    val b = CoverFinder.norm(theirs)
+    return a.isNotBlank() && b.isNotBlank() && (a == b || a.startsWith("$b ") || b.startsWith("$a "))
 }

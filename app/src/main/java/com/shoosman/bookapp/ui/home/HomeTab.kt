@@ -1,18 +1,7 @@
 package com.shoosman.bookapp.ui.home
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.shadow
-import com.shoosman.bookapp.data.SeriesGuess
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -51,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,13 +72,13 @@ fun HomeTab(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Чтец", fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold) })
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { importer.open() },
-                icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text(if (importer.busy) "Добавляю…" else "Добавить") },
+            TopAppBar(
+                title = { Text("Чтец", fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    IconButton(enabled = !importer.busy, onClick = { importer.open() }) {
+                        Icon(Icons.Filled.Add, "Добавить книгу", tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
             )
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -101,7 +87,7 @@ fun HomeTab(
         if (books.isEmpty()) {
             Box(Modifier.padding(padding).fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "Здесь будут ваши книги.\n\nНажмите «Добавить» и выберите файл книги или аудиокниги — текст и аудио одной книги потом можно объединить.",
+                    "Здесь будут ваши книги.\n\nНажмите «+» и выберите файл книги или аудиокниги — текст и аудио одной книги потом можно объединить.",
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyLarge,
@@ -130,13 +116,13 @@ fun HomeTab(
 
         LazyColumn(
             modifier = Modifier.padding(padding),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             if (current != null) {
                 item { ContinueCard(current, onOpenBook, onRead, onListen) }
             }
             items(shelves, key = { it.title }) { shelf ->
-                ShelfRow(shelf, books, onOpenBook, onShelf)
+                ShelfRow(shelf, onOpenBook, onShelf)
             }
         }
     }
@@ -169,67 +155,52 @@ private fun ContinueCard(
             }
         }
     }
+    val palette = MaterialTheme.colorScheme
+    val hasFiles = book.hasText || book.hasAudio
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clickable { resumeLastMode() },
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceContainerLow),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .clickable(onClickLabel = if (hasFiles) "Продолжить" else "О книге") { resumeLastMode() },
     ) {
-        Row(Modifier.padding(16.dp)) {
-            // Обложка открывает карточку книги, а не аудио/текстовый плеер.
-            Cover(
-                book.title, book.author, book.coverPath,
-                Modifier.size(92.dp, 134.dp).clickable { onOpenBook(book.id) },
-            )
-            Spacer(Modifier.width(16.dp))
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(book.title, book.author, book.coverPath,
+                Modifier.size(88.dp, 128.dp).clickable(onClickLabel = "О книге") { onOpenBook(book.id) })
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    "Продолжить",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                )
-                Text(
-                    book.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.clickable { onOpenBook(book.id) },
-                )
+                Text(if (hasFiles) "Продолжить" else "Читаю",
+                    style = MaterialTheme.typography.labelMedium, color = palette.primary)
+                Text(book.title, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp).clickable { onOpenBook(book.id) })
                 if (book.author.isNotBlank()) {
-                    Text(
-                        book.author,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    )
+                    Text(book.author, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = palette.onSurfaceVariant)
                 }
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(progress = { book.progress }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasFiles) {
+                    LinearProgressIndicator(progress = { book.progress },
+                        modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(3.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    val compact = PaddingValues(horizontal = 2.dp)
                     if (book.hasText) {
-                        Button(onClick = { onRead(book.id) }) {
-                            Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("${(book.textProgress * 100).toInt()}%")
+                        TextButton(onClick = { onRead(book.id) }, contentPadding = compact, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.AutoMirrored.Filled.MenuBook, "Читать", Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("${(book.textProgress * 100).toInt()}%", maxLines = 1)
                         }
                     }
                     if (book.hasAudio) {
-                        FilledTonalButton(onClick = { onListen(book.id) }) {
-                            Icon(Icons.Filled.Headphones, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("${(book.audioProgress * 100).toInt()}%")
+                        TextButton(onClick = { onListen(book.id) }, contentPadding = compact, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Headphones, "Слушать", Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("${(book.audioProgress * 100).toInt()}%", maxLines = 1)
                         }
                     }
-                }
-                // Отдельный очевидный переход к статусу «Читаю/Прочитано»,
-                // оценкам и заметкам. Нажатие на остальную карточку по-прежнему
-                // продолжает чтение в последнем использованном режиме.
-                TextButton(onClick = { onOpenBook(book.id) }) {
-                    Text("О книге · изменить статус")
+                    if (!hasFiles) Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { onOpenBook(book.id) }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "О книге и статус", tint = palette.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -237,7 +208,7 @@ private fun ContinueCard(
 }
 
 @Composable
-private fun ShelfRow(shelf: Shelf, allBooks: List<BookEntity>, onOpenBook: (Long) -> Unit, onShelf: (Int) -> Unit) {
+private fun ShelfRow(shelf: Shelf, onOpenBook: (Long) -> Unit, onShelf: (Int) -> Unit) {
     Column(Modifier.padding(top = 12.dp)) {
         Row(
             Modifier
@@ -247,12 +218,6 @@ private fun ShelfRow(shelf: Shelf, allBooks: List<BookEntity>, onOpenBook: (Long
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(shelf.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "${shelf.books.size}",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Spacer(Modifier.weight(1f))
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Вся полка", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -262,133 +227,6 @@ private fun ShelfRow(shelf: Shelf, allBooks: List<BookEntity>, onOpenBook: (Long
         ) {
             items(shelf.books, key = { it.id }) { book ->
                 BookTile(book) { onOpenBook(book.id) }
-            }
-        }
-    }
-}
-
-/** Все тома цикла, независимо от полки и наличия скачанного файла. */
-private fun tilesOf(shelfBooks: List<BookEntity>, allBooks: List<BookEntity>): List<Pair<String, List<BookEntity>>> {
-    fun authorKey(book: BookEntity): String = book.author.substringBefore(',').trim()
-        .lowercase().replace('ё', 'е').split(' ').lastOrNull().orEmpty()
-
-    // Строим индекс один раз вместо поиска по всем книгам для каждого тома.
-    val knownSeries = HashMap<String, String>()
-    for (book in allBooks) {
-        if (book.series.isNotBlank()) {
-            knownSeries[SeriesGuess.key(book.series) + "|" + authorKey(book)] = book.series
-        }
-    }
-    fun seriesOf(book: BookEntity): String {
-        if (book.series.isNotBlank()) return book.series
-        SeriesGuess.guess(book.title)?.let { return it.series }
-        val titleKey = SeriesGuess.key(book.title)
-        val author = authorKey(book)
-        return knownSeries["$titleKey|$author"]
-            ?: if (author.isBlank()) knownSeries.entries.firstOrNull {
-                it.key.startsWith("$titleKey|")
-            }?.value.orEmpty() else ""
-    }
-    val keys = HashMap<Long, String>()
-    val seriesNames = HashMap<Long, String>()
-    val groups = HashMap<String, MutableList<BookEntity>>()
-    for (book in allBooks) {
-        val name = seriesOf(book)
-        if (name.isBlank()) continue
-        val key = SeriesGuess.key(name) + "|" + authorKey(book)
-        keys[book.id] = key
-        seriesNames[book.id] = name
-        groups.getOrPut(key) { ArrayList() }.add(book)
-    }
-    val placed = HashSet<String>()
-    val out = ArrayList<Pair<String, List<BookEntity>>>()
-    for (book in shelfBooks) {
-        val key = keys[book.id]
-        val group = if (key != null) groups[key].orEmpty() else emptyList()
-        if (group.size < 2) {
-            out.add("b${book.id}" to listOf(book))
-            continue
-        }
-        if (key != null && placed.add(key)) {
-            val series = seriesNames[book.id].orEmpty()
-            val sorted = group.sortedWith(compareBy<BookEntity>(
-                {
-                    when {
-                        it.seriesIndex > 0f -> it.seriesIndex
-                        SeriesGuess.key(it.title) == SeriesGuess.key(series) -> 1f
-                        else -> Float.MAX_VALUE
-                    }
-                },
-                { it.title.lowercase() },
-            ))
-            out.add("s$key" to sorted)
-        }
-    }
-    return out
-}
-
-@Composable
-private fun SeriesTile(books: List<BookEntity>, onClick: () -> Unit) {
-    val first = books.first()
-    val k = LocalTileScale.current
-    Column(Modifier.width(104.dp * k).clickable(onClick = onClick)) {
-        Box(Modifier.size(104.dp * k, 152.dp * k)) {
-            books.getOrNull(1)?.let { Cover(it.title, it.author, it.coverPath, Modifier.size(92.dp * k, 140.dp * k).offset(12.dp * k, 0.dp)) }
-            Cover(first.title, first.author, first.coverPath, Modifier.offset(0.dp, 6.dp).shadow(3.dp).size(94.dp * k, 146.dp * k))
-            Text(
-                "${books.size}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-        }
-        Text(
-            first.series,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        Text(
-            "Цикл · ${books.size}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SeriesBooksSheet(books: List<BookEntity>, onDismiss: () -> Unit, onOpen: (Long) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
-            Text(books.firstOrNull { it.series.isNotBlank() }?.series ?: books.first().title, style = MaterialTheme.typography.titleLarge)
-            Text(books.first().author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(8.dp))
-            val seen = HashSet<String>()
-            books.forEach { b ->
-                val duplicate = !seen.add(SeriesGuess.key(b.title) + "|" + b.seriesIndex)
-                Row(
-                    Modifier.fillMaxWidth().clickable { onOpen(b.id) }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (b.seriesIndex > 0f) SeriesGuess.format(b.seriesIndex) else "·",
-                        modifier = Modifier.width(30.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Cover(b.title, b.author, b.coverPath, Modifier.size(40.dp, 58.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(b.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(BookStatus.label(b.status) + if (duplicate) " · Повтор в библиотеке" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
             }
         }
     }

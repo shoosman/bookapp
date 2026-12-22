@@ -143,13 +143,18 @@ fun BookScreen(
 
     // Любые файлы — текст заменит текст книги, аудио — аудио; архивы разбираются сами
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) runTask(true) { p -> repo.importFiles(uris, bookId, p).notice }
+        if (uris.isNotEmpty()) runTask(true) { p ->
+            repo.importFiles(uris, bookId, p).notice.also { app.enricher.schedule(bookId) }
+        }
     }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) runTask(true) { p -> repo.attachAudioTree(bookId, uri, p) }
+        if (uri != null) runTask(true) { p ->
+            repo.attachAudioTree(bookId, uri, p).also { app.enricher.schedule(bookId) }
+        }
     }
 
     val b = book
+    val lookups by app.enricher.looking.collectAsStateWithLifecycle()
     var confetti by remember { mutableStateOf(0) }
     com.shoosman.bookapp.ui.common.Confetti(confetti)
     Scaffold(
@@ -173,33 +178,32 @@ fun BookScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 40.dp),
         ) {
             item { Header(b, tracks.size) }
-            if (b.coverPath == null) {
+            if (b.coverPath == null || b.annotation.isBlank() || b.genres.isBlank() || b.author.isBlank()) {
                 item {
-                    var looking by remember { mutableStateOf(false) }
-                    var notFound by remember { mutableStateOf(false) }
-                    Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            enabled = !looking,
-                            onClick = {
-                                looking = true
-                                notFound = false
-                                scope.launch {
-                                    notFound = !app.enricher.enrichOne(bookId)
-                                    looking = false
+                    val looking = bookId in lookups
+                    var feedback by remember(bookId) { mutableStateOf<String?>(null) }
+                    TextButton(
+                        enabled = !looking,
+                        onClick = {
+                            feedback = null
+                            scope.launch {
+                                try {
+                                    val updated = app.enricher.enrichOne(bookId)
+                                    feedback = when {
+                                        updated -> null
+                                        b.coverPath == null -> app.enricher.coverStatus(b.uid)?.message
+                                        else -> "Не нашлось новых данных. Попробуйте позже или уточните название и автора."
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    feedback = ErrorText.ru(e, "Не удалось получить данные книги")
                                 }
-                            },
-                        ) { Text(if (looking) "Ищу обложку…" else "Найти обложку") }
-                    }
-                    val status = remember(looking, notFound) { app.enricher.coverStatus(b.uid) }
-                    if (!looking && status != null) {
-                        Text(
-                            if (status.notFound) status.message else "Не удалось найти обложку. " + status.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (status.notFound) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    }
+                            }
+                        },
+                    ) { Text(if (looking) "Ищу данные книги…" else "Дополнить данные книги") }
+                    feedback?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
 

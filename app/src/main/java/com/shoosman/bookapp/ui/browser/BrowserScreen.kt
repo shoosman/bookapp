@@ -122,6 +122,7 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
             withContext(Dispatchers.Main) {
                 progress = null
                 r.onSuccess { res ->
+                    App.instance.enricher.schedule(res.bookId)
                     notice = res.notice
                     val result = snackbar.showSnackbar("Добавлено в библиотеку", actionLabel = "Открыть", withDismissAction = true)
                     if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) onOpenBook(res.bookId)

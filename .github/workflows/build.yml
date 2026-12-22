@@ -26,6 +26,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Test book metadata
+        run: bash gradlew :app:testDebugUnitTest --console=plain
+
       - name: Build release APK
         run: |
           chmod +x gradlew
@@ -47,6 +50,22 @@ jobs:
                 --arg notes "$NOTES" --argjson size "$SIZE" \
                 '{versionCode: $code, versionName: $name, notes: $notes, size: $size}' > out/version.json
           cat out/version.json
+
+      - name: Save preview APK
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chtets-0.1.${{ github.run_number }}
+          path: out/Chtets-*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Check live Litres lookup
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        env:
+          CHTETS_CHECK_LITRES: '1'
+        run: bash gradlew :app:testDebugUnitTest --console=plain --tests '*.LitresMetadataTest.liveWhenEnabled'
 
       # Релиз версии — для истории
       - name: Publish versioned release

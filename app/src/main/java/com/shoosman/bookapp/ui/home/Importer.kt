@@ -72,6 +72,7 @@ fun ImporterHost(importer: Importer, onOpenBook: (Long) -> Unit, onOpenBrowser: 
                 importer.busy = false
                 importer.progress = null
                 result.onSuccess {
+                    App.instance.enricher.schedule(it.bookId)
                     importer.notice = it.notice
                     onOpenBook(it.bookId)
                 }.onFailure {
@@ -137,6 +138,7 @@ fun ImporterHost(importer: Importer, onOpenBook: (Long) -> Unit, onOpenBrowser: 
             onDismiss = { importer.manual = null },
             onSaved = { id ->
                 importer.manual = null
+                App.instance.enricher.schedule(id)
                 onOpenBook(id)
             },
             onSaveWithFiles = { info, status, files ->

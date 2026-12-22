@@ -66,7 +66,7 @@ object AppIcons {
     class Variant(val key: String, val title: String, val bg: Int, val fg: Int)
 
     val all = listOf(
-        Variant("headphones_book", "Книга в наушниках", R.drawable.ic_icon_headphones_book_bg, R.drawable.ic_icon_headphones_book_fg),
+        Variant("headphones_book", "Книга в наушниках", R.drawable.ic_icon_headphones_book_bg, R.drawable.chtets_book),
         Variant("bookmark_wave", "Закладка-звук", R.drawable.ic_icon_bookmark_wave_bg, R.drawable.ic_icon_bookmark_wave_fg),
         Variant("letter_ch", "Буква «Ч»", R.drawable.ic_icon_letter_ch_bg, R.drawable.ic_icon_letter_ch_fg),
         Variant("cat_reader", "Котик-чтец", R.drawable.ic_icon_cat_reader_bg, R.drawable.ic_icon_cat_reader_fg),
@@ -90,7 +90,8 @@ private fun IconPreview(v: AppIcons.Variant, size: Int) {
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.28f).dp))) {
         // Адаптивная иконка 108×108, видимая часть — середина 72×72: увеличиваем, чтобы края ушли за рамку
         Image(painterResource(v.bg), null, Modifier.fillMaxSize())
-        Image(painterResource(v.fg), null, Modifier.requiredSize((size * 1.5f).dp).align(Alignment.Center))
+        val scale = if (v.key == "headphones_book") 1.05f else 1.5f
+        Image(painterResource(v.fg), null, Modifier.requiredSize((size * scale).dp).align(Alignment.Center))
     }
 }
 
