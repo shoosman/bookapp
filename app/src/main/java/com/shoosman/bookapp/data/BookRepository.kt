@@ -485,8 +485,7 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
         bookId: Long, title: String, author: String, sourceUrl: String, annotation: String,
         series: String, seriesIndex: Float,
     ) {
-        val b = dao.get(bookId) ?: return
-        dao.update(
+        updateMetadata(bookId) { b ->
             b.copy(
                 title = title.trim().ifBlank { b.title },
                 author = author.trim(),
@@ -494,9 +493,8 @@ class BookRepository(private val ctx: Context, private val db: AppDatabase) {
                 annotation = annotation.trim(),
                 series = series.trim(),
                 seriesIndex = if (series.isBlank()) 0f else seriesIndex,
-                metaUpdatedAt = System.currentTimeMillis(),
-            ),
-        )
+            )
+        }
     }
 
     /** Книга без файлов — для списка прочитанного или «хочу прочитать». */

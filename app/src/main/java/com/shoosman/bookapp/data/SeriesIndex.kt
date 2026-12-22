@@ -28,11 +28,11 @@ internal fun volumeRows(books: List<BookEntity>): List<VolumeRow> {
  * Каталожные названия для циклов, в которых у томов разные заголовки.
  * ЛитРес, серия 782731. Проверяем автора, название и номер вместе.
  */
-private val courseTitles = listOf("орканутый", "эльфанутый", "вампанутый", "имбанутый", "баганутый")
+private val raVolumeTitles = listOf("орканутый", "эльфанутый", "вампанутый", "имбанутый", "баганутый")
 private fun catalogSeries(author: String, title: String, stored: String, index: Float): String? {
     if (author != "дмитрий ра") return null
     val stem = BookSearch.normalize(SeriesGuess.guess(title)?.series ?: title)
-    val pos = courseTitles.indexOf(stem)
+    val pos = raVolumeTitles.indexOf(stem)
     if (pos < 0 || (index > 0f && index != (pos + 1).toFloat())) return null
     if (stored.isNotBlank() && stored != stem && stored != "имбанутый" && stored != "это мы не проходили") return null
     return "Это мы не проходили…"
@@ -65,7 +65,7 @@ internal class SeriesIndex(source: List<BookEntity>, pins: Map<String, String> =
             val pin = pins[book.uid]?.takeIf { it.startsWith("$key|") }?.substringAfter('|')
             val catalog = if (pin == null) catalogSeries(author, book.title, key, index) else null
             val order = if (catalog != null && index == 0f)
-                (courseTitles.indexOf(BookSearch.normalize(book.title)) + 1).toFloat() else index
+                (raVolumeTitles.indexOf(BookSearch.normalize(book.title)) + 1).toFloat() else index
             Candidate(book, catalog ?: name, order, pin ?: author)
         }
         val authors = HashMap<String, MutableSet<String>>()

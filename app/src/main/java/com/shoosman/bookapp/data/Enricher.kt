@@ -132,7 +132,10 @@ class Enricher(private val ctx: Context, private val repo: BookRepository) {
             applySource(art)
             if (cover == null) cover = coverOf(source, art)
         }
-        if (expected.coverPath != null) return@withContext changed
+        if (expected.coverPath != null) {
+            if (!automatic && !changed && errors.isNotEmpty()) throw IllegalStateException(errors.joinToString("\n"))
+            return@withContext changed
+        }
         val image = cover ?: if (automatic) null else
             attempt("Фантлаб") { CoverFinder.fromFantlab(b.title, b.author)?.cover }
         if (image == null) {

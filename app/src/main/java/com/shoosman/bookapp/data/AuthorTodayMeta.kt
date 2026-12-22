@@ -35,13 +35,18 @@ internal object AuthorTodayMeta {
 
     internal fun candidates(doc: Document, title: String): List<String> {
         val key = BookSearch.normalize(title)
-        val stem = SeriesGuess.guess(title)?.series?.let(BookSearch::normalize) ?: key
+        val guess = SeriesGuess.guess(title)
+        val stem = guess?.series?.let(BookSearch::normalize) ?: key
         return doc.select("a[href*=/work/]").mapNotNull { a ->
             val href = workUrl(a.absUrl("href")) ?: return@mapNotNull null
-            val label = BookSearch.normalize(a.text().ifBlank { a.attr("title") })
+            // На мобильной странице ссылка охватывает всю строку или только обложку.
+            val row = a.closest(".work-row, .book-row, .book-card") ?: a
+            val label = BookSearch.normalize(row.selectFirst(".work-title, .book-title, .card-title")
+                ?.text().orEmpty().ifBlank { a.text() }.ifBlank { a.attr("title") })
             when {
                 key == label -> 0 to href
-                label.isNotEmpty() && label.startsWith("$stem ") -> 1 to href
+                guess != null && label.startsWith("$stem ") && SeriesGuess.guess(label)?.index == guess.index -> 1 to href
+                label.isNotEmpty() && label.startsWith("$stem ") -> 3 to href
                 label == stem -> 2 to href
                 else -> null
             }
@@ -53,17 +58,18 @@ internal object AuthorTodayMeta {
         val info = LinkImport.information(doc, "author.today")
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty().ifBlank { info.title }
         if (title.isBlank()) return null
-        val panel = doc.selectFirst(".book-meta-panel, .book-meta, [itemtype*=schema.org/Book]") ?: doc
-        val authors = panel.select(".book-authors a, [itemprop=author] [itemprop=name], a[itemprop=author]")
+        val panel = doc.selectFirst(".work-header-content, .book-meta-panel, .book-meta, [itemtype*=schema.org/Book]") ?: doc
+        val authors = panel.select(".card-author a[href*=/u/], .book-authors a, [itemprop=author] a, [itemprop=author] [itemprop=name], a[itemprop=author]")
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct().joinToString(", ").ifBlank { info.author }
         val link = doc.selectFirst("a[href^=/work/series/], a[href^=/series/], a[href*=/work/series/]")
         val series = link?.text()?.substringBefore('#')?.trim().orEmpty()
         val order = Regex("""[#№]\s*(\d+(?:[.,]\d+)?)""").find(link?.parent()?.text().orEmpty())
             ?.groupValues?.get(1)?.replace(',', '.')?.toFloatOrNull() ?: SeriesGuess.guess(title)?.index ?: 0f
-        val genres = panel.select("[itemprop=genre], .book-genres a, .book-genre a, .book-meta-panel a[href*=/work/genre/]")
+        val genres = panel.select("[itemprop=genre], .book-genres a, .book-genre a, a[href^=/work/genre/]")
+            .filterNot { it.attr("href").contains("/work/genre/all/") }
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct().take(8)
-        val annotation = doc.selectFirst(".annotation .rich-content, #annotation .rich-content, .book-annotation, [itemprop=description]:not(meta)")
-            ?.text()?.trim().orEmpty().ifBlank { info.annotation }.take(4000)
+        val annotation = doc.selectFirst(".card-description .rich-text-content, .annotation .rich-content, #annotation .rich-content, .book-annotation, [itemprop=description]:not(meta)")
+            ?.wholeText()?.lines()?.map { it.trim() }?.filter { it.isNotBlank() }?.joinToString("\n").orEmpty().ifBlank { info.annotation }.take(4000)
         val cover = (listOf(info.coverUrl) + doc.select("img[src*=cm.author.today]").map { it.absUrl("src") })
             .firstOrNull { it.toHttpUrlOrNull()?.let { u -> u.isHttps && u.host == "cm.author.today" } == true }.orEmpty()
         return LitresMeta.Art(0, title, authors, url, cover, genres, 0, series, order, annotation, false)
@@ -72,14 +78,24 @@ internal object AuthorTodayMeta {
     fun lookup(book: BookEntity): LitresMeta.Art? {
         if (book.title.isBlank() || book.title == "Без названия") return null
         val direct = workUrl(book.sourceUrl)
-        val urls = if (direct != null) listOf(direct) else {
-            val url = "$base/search".toHttpUrl().newBuilder()
-                .addQueryParameter("category", "works").addQueryParameter("q", book.title.trim()).build()
-            candidates(page(url.toString()) ?: return null, book.title)
+        fun matched(url: String): LitresMeta.Art? {
+            val art = parse(page(url) ?: return null) ?: return null
+            return art.takeIf { LitresMeta.matches(book.title, book.author, book.seriesIndex, it) }
         }
-        for (url in urls) {
-            val art = parse(page(url) ?: continue) ?: continue
-            if (LitresMeta.matches(book.title, book.author, book.seriesIndex, art)) return art
+        if (direct != null) return matched(direct)
+        val stem = SeriesGuess.guess(book.title)?.series ?: book.title
+        val queries = listOf(book.title to false, stem to false, stem to true).distinct()
+        val seen = hashSetOf<String>()
+        for ((term, worksOnly) in queries) {
+            val url = "$base/search".toHttpUrl().newBuilder()
+                .apply { if (worksOnly) addQueryParameter("category", "works") }
+                .addQueryParameter("q", term.trim()).build()
+            val results = page(url.toString()) ?: continue
+            for (candidate in candidates(results, book.title)) {
+                if (!seen.add(candidate)) continue
+                matched(candidate)?.let { return it }
+                if (seen.size >= 4) return null
+            }
         }
         return null
     }

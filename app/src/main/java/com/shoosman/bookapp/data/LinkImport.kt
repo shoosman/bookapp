@@ -169,9 +169,10 @@ object LinkImport {
         fun text(sel: String) = doc.select(sel).joinToString(", ") { it.text().trim() }.trim()
         return when {
             host.endsWith("author.today") -> info.copy(
-                title = text("h1.book-title, .book-meta-panel h1").ifBlank { info.title },
-                author = text(".book-authors span[itemprop=author] a, .book-authors a").ifBlank { info.author },
-                annotation = text(".annotation .rich-content").ifBlank { info.annotation },
+                title = text("h1.card-title, h1.book-title, .book-meta-panel h1").ifBlank { info.title },
+                author = text(".card-author [itemprop=author] a, .book-authors span[itemprop=author] a, .book-authors a").ifBlank { info.author },
+                annotation = text(".card-description .rich-text-content, .annotation .rich-content").ifBlank { info.annotation },
+                coverUrl = doc.selectFirst("img.cover-image")?.absUrl("src").orEmpty().ifBlank { info.coverUrl },
             )
             host.endsWith("fantlab.ru") -> info.copy(
                 title = text("h1 [itemprop=name], h1").ifBlank { info.title },

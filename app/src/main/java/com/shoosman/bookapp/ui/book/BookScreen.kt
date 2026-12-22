@@ -164,7 +164,7 @@ fun BookScreen(
     }
 
     val b = book
-    val library by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    val library by remember(repo) { repo.dao.observeAll() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val index = remember(library) { repo.seriesIndex(library) }
     var showSeries by remember(bookId) { mutableStateOf(false) }
     var editCycle by remember(bookId) { mutableStateOf(false) }

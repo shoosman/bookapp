@@ -60,17 +60,29 @@ class SeriesIndexTest {
         assertEquals(listOf(art.pageUrl), AuthorTodayMeta.candidates(page, b.title))
     }
 
+    @Test fun mobileCatalogFindsTitleNextToCover() {
+        val page = Jsoup.parse("""<div class="work-row"><a href="/work/321"><img></a>
+            <h4 class="work-title">Маяк. Том 2</h4></div>
+            <a href="/work/777" class="work-row"><h4 class="work-title">Маяк. Том 3</h4><div>Иван Орлов</div></a>""",
+            "https://author.today/search")
+        assertEquals("https://author.today/work/321", AuthorTodayMeta.candidates(page, "Маяк. Том 2").first())
+        val doc = Jsoup.parse("""<div class="work-header-content">
+            <h1 class="card-title">Маяк. Том 2</h1>
+            <div class="card-author"><span itemprop="author"><meta itemprop="name"><a href="/u/test/works">Иван Орлов</a></span></div>
+            <a href="/work/genre/adventure">Приключения</a>
+            <div><a href="/work/series/12">Маяк</a><span>#2</span></div></div>
+            <div class="card-description"><div class="rich-content rich-text-content">Аннотация</div></div>""",
+            "https://author.today/work/321")
+        val art = AuthorTodayMeta.parse(doc)!!
+        assertEquals("Иван Орлов", art.authors)
+        assertEquals("Аннотация", art.annotation)
+        assertEquals(listOf("Приключения"), art.genres)
+        assertTrue(LitresMeta.matches("Маяк. Том 2", "Орлов Иван", 2f, art))
+    }
+
     @Test fun liveAuthorWhenEnabled() {
         if (System.getenv("CHTETS_CHECK_LITRES") != "1") return
         val b = book(1, "Баганутый. Том 5", author = "Дмитрий Ра")
-        val urls = listOf("https://author.today/work/142648", "https://author.today/search?category=works&q=" + java.net.URLEncoder.encode(b.title, "UTF-8"))
-        for (url in urls) {
-            val doc = Jsoup.connect(url).userAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
-                .timeout(15000).get()
-            val art = AuthorTodayMeta.parse(doc)
-            println("AT markup: page=${doc.title().take(100)} h1=${doc.selectFirst("h1")?.text()?.take(100)} author=${art?.authors?.take(100)} series=${art?.seriesName} annotation=${art?.annotation?.length} genres=${art?.genres?.size} matches=${AuthorTodayMeta.candidates(doc, b.title).size}")
-            println("AT selectors: " + doc.select("a[href*=/work/series/],a[href*=/u/],a[href*=/work/genre/],a[href*=/work/142648]").take(10).map { it.attr("href").substringBefore('?').take(50) + " " + it.parent()?.className() })
-        }
         fun verify(art: LitresMeta.Art?, method: String) {
             check(art != null) { "$method no match" }
             println("Author.Today $method annotation=${art.annotation.length} genres=${art.genres.size} cover=${art.coverUrl.isNotBlank()} order=${art.seriesOrder}")
