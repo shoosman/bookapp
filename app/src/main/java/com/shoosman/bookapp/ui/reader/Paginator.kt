@@ -9,7 +9,18 @@ import com.shoosman.bookapp.text.BookContent
 import com.shoosman.bookapp.text.ParaKind
 
 /** Кусок абзаца на странице: символы [from, to). [hyphen] — слово переносится на следующую страницу. */
-class Slice(val para: Int, val from: Int, val to: Int, val hyphen: Boolean)
+class Slice(val para: Int, val from: Int, val to: Int, val hyphen: Boolean) {
+    // Граница в книге сохраняется точно. Концевой перевод строки на разрыве
+    // не должен добавлять пустую строку в отдельно отрисованный фрагмент.
+    fun displayText(source: String): String {
+        val raw = source.substring(from, to)
+        return when {
+            hyphen -> "$raw-"
+            to == source.length -> raw
+            else -> raw.removeSuffix("\n").removeSuffix("\r").trimEnd(' ', '\t')
+        }
+    }
+}
 
 class Page(val slices: List<Slice>)
 
@@ -91,13 +102,13 @@ class Paginator(
     private fun layout(range: IntRange): List<Page> {
         val pages = ArrayList<Page>()
         var current = ArrayList<Slice>()
-        var used = 0f
+        var used = 0
 
         fun flush() {
             if (current.isNotEmpty()) {
                 pages.add(Page(current))
                 current = ArrayList()
-                used = 0f
+                used = 0
             }
         }
 
@@ -108,52 +119,67 @@ class Paginator(
                 var from = 0
                 while (from < text.length) {
                     val look = paraLook(p.kind, s, Color.Unspecified, continuation = from > 0)
-                    val top = look.top.toPx()
-                    val bottom = look.bottom.toPx()
-                    val width = (widthPx - look.start.toPx()).toInt().coerceAtLeast(1)
-                    val measured = measurer.measure(
-                        text.substring(from),
-                        look.style,
-                        constraints = Constraints(maxWidth = width),
-                    )
-                    val available = heightPx - used
-                    if (top + measured.size.height + bottom <= available) {
-                        current.add(Slice(pi, from, text.length, false))
-                        used += top + measured.size.height + bottom
-                        break
-                    }
-
-                    // Не влезает целиком: сколько строк поместится?
-                    val space = available - top
-                    var lines = 0
-                    while (lines < measured.lineCount && measured.getLineBottom(lines) <= space) lines++
-
-                    val isHeading = p.kind == ParaKind.TITLE || p.kind == ParaKind.SUBTITLE
-                    // Заголовки не разрываем, и не оставляем одну сиротливую строку внизу страницы.
-                    if ((isHeading || (lines == 1 && measured.lineCount > 2)) && current.isNotEmpty()) {
+                    // Modifier.padding округляет каждый отступ по отдельности.
+                    val top = look.top.roundToPx()
+                    val bottom = look.bottom.roundToPx()
+                    val width = (widthPx - look.start.roundToPx()).coerceAtLeast(1)
+                    val constraints = Constraints.fixedWidth(width)
+                    val space = heightPx - used - top
+                    if (space <= 0 && current.isNotEmpty()) {
                         flush()
                         continue
                     }
-                    if (lines == 0) {
-                        if (current.isNotEmpty()) {
-                            flush()
-                            continue
-                        }
-                        lines = 1 // строка выше страницы — всё равно ставим
-                    }
-                    if (lines >= measured.lineCount) {
+                    val full = measurer.measure(text.substring(from), look.style, constraints = constraints)
+                    if (full.size.height <= space) {
                         current.add(Slice(pi, from, text.length, false))
-                        flush()
+                        // Нижний отступ нужен лишь между двумя абзацами.
+                        used += top + full.size.height + bottom
+                        if (used >= heightPx) flush()
                         break
                     }
 
-                    var end = from + measured.getLineEnd(lines - 1)
-                    if (end <= from) end = from + 1
-                    val hyphen = end < text.length && text[end - 1].isLetter() && text[end].isLetter()
-                    current.add(Slice(pi, from, end, hyphen))
+                    val heading = p.kind == ParaKind.TITLE || p.kind == ParaKind.SUBTITLE
+                    if (heading && current.isNotEmpty()) {
+                        flush()
+                        continue
+                    }
+
+                    // LineBreak.Paragraph может изменить переносы при обрезке
+                    // абзаца. Границы исходных строк дают лишь кандидатов.
+                    var lines = 0
+                    while (lines < full.lineCount && full.getLineBottom(lines) <= space) lines++
+                    lines = minOf(lines, full.lineCount - 1)
+                    var fitted: Slice? = null
+                    while (lines > 0) {
+                        val end = from + full.getLineStart(lines)
+                        if (end > from && end < text.length) {
+                            val hyphen = text[end - 1].isLetter() && text[end].isLetter()
+                            val candidate = Slice(pi, from, end, hyphen)
+                            val result = measurer.measure(
+                                candidate.displayText(text), look.style, constraints = constraints,
+                            )
+                            if (result.size.height <= space) {
+                                if (current.isEmpty() || result.lineCount > 1 || full.lineCount <= 2) {
+                                    fitted = candidate
+                                }
+                                break
+                            }
+                        }
+                        lines--
+                    }
+
+                    if (fitted == null && current.isNotEmpty()) {
+                        flush()
+                        continue
+                    }
+                    // На экстремально низком экране должна остаться хотя бы
+                    // одна исходная строка. Не разрезаем её по кодовым единицам.
+                    val slice = fitted ?: Slice(pi, from, text.length.coerceAtMost(
+                        from + full.getLineEnd(0).coerceAtLeast(Character.charCount(text.codePointAt(from))),
+                    ), false)
+                    current.add(slice)
                     flush()
-                    from = end
-                    while (from < text.length && text[from] == ' ') from++
+                    from = slice.to
                 }
             }
         }

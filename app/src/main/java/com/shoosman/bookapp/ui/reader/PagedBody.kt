@@ -5,6 +5,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -109,9 +110,6 @@ fun PagedBody(
 
     // Последнее известное место — чтобы не потерять его при смене шрифта или поворота экрана.
     var anchorChar by remember { mutableIntStateOf(initialChar) }
-    // Храним координаты каждого фрагмента отдельно: один абзац может занимать
-    // несколько страниц или несколько Text на одной странице.
-    val hitAreas = remember { HashMap<Pair<Long, Int>, TextHit>() }
     var gestureOrigin by remember { mutableStateOf(Offset.Zero) }
 
     Box(Modifier.fillMaxSize()) {
@@ -125,12 +123,12 @@ fun PagedBody(
                 ),
         ) {
             val widthPx = constraints.maxWidth
-            // Погрешности TextMeasurer и реального Text особенно заметны на
-            // последней строке; одна дополнительная страховка от отсечения.
-            val safeHeightPx = (constraints.maxHeight - with(density) { 8.dp.roundToPx() }).coerceAtLeast(1)
-            val paginator = remember(c, settings.fontSize, settings.lineHeight, settings.serif, settings.justify, widthPx, safeHeightPx, density) {
-                Paginator(c, settings, widthPx, safeHeightPx, density, TextMeasurer(resolver, density, direction, 0))
+            val heightPx = constraints.maxHeight.coerceAtLeast(1)
+            val paginator = remember(c, settings.fontSize, settings.lineHeight, settings.serif, settings.justify,
+                widthPx, heightPx, density, resolver, direction) {
+                Paginator(c, settings, widthPx, heightPx, density, TextMeasurer(resolver, density, direction, 0))
             }
+            val hitAreas = remember(paginator) { HashMap<Pair<Long, Int>, TextHit>() }
             var pos by remember(paginator) { mutableStateOf<PagePos?>(null) }
 
             suspend fun show(section: Int, page: Int) {
@@ -343,7 +341,7 @@ fun PagedBody(
 }
 
 @Composable
-private fun PageContent(
+internal fun PageContent(
     c: BookContent,
     page: Page,
     s: AppSettings,
@@ -359,19 +357,17 @@ private fun PageContent(
         for ((index, slice) in page.slices.withIndex()) {
             val p = c.paragraphs[slice.para]
             val look = paraLook(p.kind, s, color, continuation = slice.from > 0)
-            val endsParagraph = slice.to >= p.text.length
-            var text = p.text.substring(slice.from, slice.to)
-            if (slice.hyphen) text += "-"
+            val text = slice.displayText(p.text)
             // Отступы вынесены из Text: bounds текста и TextLayoutResult теперь
             // имеют один origin, без скрытого смещения по Y.
             Box(
                 Modifier.fillMaxWidth().padding(
                     top = look.top,
-                    bottom = if (endsParagraph) look.bottom else 0.dp,
+                    bottom = if (index < page.slices.lastIndex) look.bottom else 0.dp,
                     start = look.start,
                 ),
             ) {
-                Text(
+                BasicText(
                     text = searchHighlighted(text, p.start + slice.from, searchTarget, searchColor),
                     style = look.style,
                     onTextLayout = { layout -> onLayout(index, slice, layout) },
