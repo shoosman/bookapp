@@ -133,6 +133,13 @@ fun Details(s: State, b: BookDoc, attach: () -> Unit) {
             Icon(Icons.Default.Headphones, null, Modifier.size(19.dp))
             Text(if (s.playback.total > 0) "Заменить аудиофайлы" else "Добавить аудио с Mac", Modifier.padding(start=8.dp))
         }
+        if (b.genres.isNotEmpty()) Text(b.genres.joinToString(" · "), fontSize = 13.sp, color = palette.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (b.incomplete) {
+            val pending = b.id in s.updating
+            TextButton({ s.supplement(b, manual = true) }, enabled = !pending) {
+                Text(if (pending) "Ищу данные на ЛитРес…" else "Дополнить с ЛитРес")
+            }
+        }
         if (b.annotation.isNotBlank()) {
             HorizontalDivider()
             Text("О книге", Modifier.fillMaxWidth(), fontWeight = FontWeight.SemiBold)

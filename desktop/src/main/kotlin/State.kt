@@ -12,6 +12,7 @@ class State(val scope: CoroutineScope, val lib: Library) {
     var size by mutableStateOf(prefs.getInt("size", 21))
     var shelf by mutableStateOf("")
     var filter by mutableStateOf("")
+    val updating = mutableStateListOf<String>()
     var books by mutableStateOf(listOf<BookDoc>())
     var id by mutableStateOf("")
     val selected get() = books.find { it.id == id && !it.deleted }
@@ -85,6 +86,7 @@ class State(val scope: CoroutineScope, val lib: Library) {
             val b = withContext(Dispatchers.IO) { lib.import(f, books) }
             books = listOf(b) + books.filterNot { it.id == b.id }
             select(b)
+            supplement(b)
         }
     }
 
@@ -99,6 +101,7 @@ class State(val scope: CoroutineScope, val lib: Library) {
             books = listOf(b) + books
             filter = ""; shelf = ""
             select(b)
+            supplement(b)
         }
         playback = Playback(tracks)
         mapper = null

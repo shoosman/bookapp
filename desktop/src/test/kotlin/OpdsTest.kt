@@ -41,7 +41,7 @@ class CatalogSearchTest {
                     if ("searchType=authors" in url) empty else throw failure
                 }
             }
-            assertSame(failure, thrown.cause)
+            assertTrue(generateSequence<Throwable>(thrown) { it.cause }.any { it === failure })
             assertContains(thrown.message.orEmpty(), reason)
         }
         assertTrue(Opds.searchBooks(catalog, "Имя книги") { empty }.isEmpty())

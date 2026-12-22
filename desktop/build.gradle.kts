@@ -44,6 +44,7 @@ kotlin.sourceSets.main {
     kotlin.srcDir("../app/src/main/java")
     kotlin.include("*.kt", "com/shoosman/bookapp/text/*.kt",
         "com/shoosman/bookapp/data/Opds.kt", "com/shoosman/bookapp/data/BookSearch.kt",
+        "com/shoosman/bookapp/data/LitresMeta.kt", "com/shoosman/bookapp/data/CoverFinder.kt",
         "com/shoosman/bookapp/data/Entities.kt",
         "com/shoosman/bookapp/ui/reader/ReaderSearch.kt",
         "com/shoosman/bookapp/sync/BookDoc.kt",
@@ -81,6 +82,10 @@ if (System.getProperty("os.name").startsWith("Mac")) {
 tasks.test {
     if (System.getenv("CHTETS_CHECK_CATALOG") == "1") {
         filter.includeTestsMatching("CatalogSearchTest.liveSearchWhenEnabled")
+        filter.includeTestsMatching("MetadataTest.liveLitresWhenEnabled")
         testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     }
+}
+tasks.test {
+    testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

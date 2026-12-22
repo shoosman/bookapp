@@ -53,6 +53,7 @@ private fun State.download(book: OpdsEntry, url: String, ext: String) = work("З
     books = listOf(b) + books.filterNot { it.id == b.id }
     filter = ""; shelf = ""
     select(b)
+    supplement(b)
 }
 
 @Composable

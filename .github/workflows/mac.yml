@@ -72,4 +72,4 @@ jobs:
         timeout-minutes: 2
         env:
           CHTETS_CHECK_CATALOG: '1'
-        run: bash gradlew -p desktop test --console=plain --tests CatalogSearchTest.liveSearchWhenEnabled
+        run: bash gradlew -p desktop test --console=plain --tests CatalogSearchTest.liveSearchWhenEnabled --tests MetadataTest.liveLitresWhenEnabled

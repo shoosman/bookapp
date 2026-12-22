@@ -40,6 +40,34 @@ object LitresMeta {
         return parseArt(data, full = true)
     }
 
+    /** Автозаполнение допускает только уверенное совпадение книги и тома. */
+    fun lookup(title: String, author: String, url: String, index: Float): Art? {
+        idFromUrl(url)?.let { return art(it) }
+        if (title.isBlank() || title == "Без названия") return null
+        val id = CoverFinder.litresId(title, author) ?: return null
+        val candidate = art(id) ?: return null
+        return candidate.takeIf { matches(title, author, index, it) }
+    }
+
+    private val volume = Regex("""(?:^| )(?:том|книга|часть|т|кн) (\d+)(?: |$)""")
+    internal fun matches(title: String, author: String, index: Float, art: Art): Boolean {
+        val wanted = CoverFinder.norm(title)
+        val found = CoverFinder.norm(art.title)
+        if (wanted.isBlank() || found.isBlank()) return false
+        val authorWords = CoverFinder.norm(author.substringBefore(',')).split(' ').filter { it.length > 1 }
+        val candidates = CoverFinder.norm(art.authors).split(' ')
+        if (authorWords.isNotEmpty() && authorWords.any { it !in candidates }) return false
+        fun number(s: String) = volume.find(s)?.groupValues?.get(1)?.toFloatOrNull()
+            ?: s.substringAfterLast(' ').toFloatOrNull()
+        val wantNumber = number(wanted) ?: index.takeIf { it > 0 }
+        val foundNumber = number(found) ?: art.seriesOrder.takeIf { it > 0 }
+        if (wantNumber != null && foundNumber != null && wantNumber != foundNumber) return false
+        if (wanted == found) return wantNumber != null || foundNumber == null || foundNumber == 1f
+        if (authorWords.isEmpty()) return false
+        fun stem(s: String) = volume.replace(s, " ").trim().replace(Regex(""" \d+$"""), "").trim()
+        return stem(wanted) == stem(found) && (wantNumber ?: 1f) == (foundNumber ?: 1f)
+    }
+
     /** Все тома цикла: один на номер, текст предпочтительнее аудио. */
     fun seriesArts(seriesId: Long): List<Art> {
         val out = ArrayList<Art>()
@@ -60,7 +88,7 @@ object LitresMeta {
             .sortedWith(compareBy({ if (it.seriesOrder > 0f) it.seriesOrder else Float.MAX_VALUE }, { it.title }))
     }
 
-    private fun parseArt(o: JSONObject, full: Boolean): Art? {
+    internal fun parseArt(o: JSONObject, full: Boolean): Art? {
         val id = o.optLong("id").takeIf { it > 0 } ?: return null
         val persons = o.optJSONArray("persons") ?: JSONArray()
         val authors = (0 until persons.length()).mapNotNull { persons.optJSONObject(it) }
@@ -77,7 +105,9 @@ object LitresMeta {
         }
         val series = o.optJSONArray("series")?.optJSONObject(0)
         val annotation = if (full) {
-            o.optString("html_annotation").ifBlank { o.optString("html_annotation_litres") }
+            listOf("html_annotation", "html_annotation_litres", "annotation")
+                .firstNotNullOfOrNull { key -> o.optString(key).takeIf { it.isNotBlank() && it != "null" } }
+                .orEmpty()
                 .takeIf { it.isNotBlank() && it != "null" }
                 ?.let { html -> Jsoup.parse(html.replace("</p>", "</p>\n")).wholeText().lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n") }
                 .orEmpty()
