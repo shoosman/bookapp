@@ -82,7 +82,6 @@ import coil.compose.AsyncImage
 import com.shoosman.bookapp.App
 import com.shoosman.bookapp.CrashLog
 import com.shoosman.bookapp.data.BookSearch
-import com.shoosman.bookapp.data.FlibustaSu
 import com.shoosman.bookapp.data.BookInfo
 import com.shoosman.bookapp.data.BookStatus
 import com.shoosman.bookapp.data.hasText
@@ -93,12 +92,10 @@ import com.shoosman.bookapp.data.OpdsCatalog
 import com.shoosman.bookapp.data.OpdsEntry
 import com.shoosman.bookapp.data.OpdsFeed
 import com.shoosman.bookapp.data.SeriesGuess
-import com.shoosman.bookapp.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -111,7 +108,7 @@ import java.net.URLEncoder
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
+fun CatalogScreen(onOpenBook: (Long) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val localBooks by App.instance.repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -120,14 +117,14 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             CoverFinder.norm(book.title) == CoverFinder.norm(entry.title) &&
             entry.authors.any { author -> CoverFinder.norm(book.author).contains(CoverFinder.norm(author).split(' ').lastOrNull().orEmpty()) }
     }
-    var catalogs by remember { mutableStateOf(Opds.catalogs(ctx)) }
+    val catalogs = Opds.presets
     // На главном экране каталога — один поиск по Флибусте.
     var catalogUrl by rememberSaveable { mutableStateOf("") }
     val catalog = catalogs.firstOrNull { it.url == catalogUrl }
     val stack = rememberSaveable(
         saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<String>, String>(
             save = { it.toList() },
-            restore = { it.toMutableStateList() },
+            restore = { it.filter(Opds::allowed).toMutableStateList() },
         ),
     ) { mutableStateListOf<String>().apply { if (catalogUrl.isNotEmpty()) add(catalogUrl) } }
     var feed by remember { mutableStateOf<OpdsFeed?>(null) }
@@ -144,8 +141,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
     var localSearchBusy by remember { mutableStateOf(false) }
     var localSearchError by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
-    var editDialog by remember { mutableStateOf<OpdsCatalog?>(null) }
-    var adding by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<OpdsEntry?>(null) }
     var reload by remember { mutableStateOf(0) }
     var template by remember { mutableStateOf<String?>(null) }
@@ -163,8 +158,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
         }
     }
 
-    // Два способа получения книг одного источника: OPDS для электронных
-    // форматов и сайт flibusta.su, на котором есть отдельные MP3-аудиокниги.
     LaunchedEffect(globalQuery, catalogs, catalogUrl) {
         val q = globalQuery.trim()
         globalResults = emptyList()
@@ -178,9 +171,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             val normalized = CoverFinder.norm(q)
             fun publish(results: List<OpdsEntry>) {
                 for (book in results) {
-                    // Сохраняем отдельную карточку аудиокниги с flibusta.su:
-                    // OPDS-версии могут иметь то же название, но другие файлы.
-                    val key = if (FlibustaSu.page(book) != null) book.id else
+                    val key =
                         CoverFinder.norm(book.title) + "|" +
                             CoverFinder.norm(book.authors.firstOrNull().orEmpty())
                     val prev = unique[key]
@@ -205,29 +196,11 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                     }
                 }
             }
-            supervisorScope {
-                val jobs = listOf(
-                    launch {
-                        try {
-                            catalogs.firstOrNull()?.let { publish(Opds.searchBooks(it, q)) }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            globalErrors++
-                        }
-                    },
-                    launch {
-                        try {
-                            publish(FlibustaSu.search(q))
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            globalErrors++
-                        }
-                    },
-                )
-                jobs.forEach { it.join() }
-            }
+            publish(Opds.searchBooks(catalogs.single(), q))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            globalErrors++
         } finally {
             globalSearching = false
         }
@@ -243,7 +216,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
         localSearchError = null
     }
 
-    val current = stack.lastOrNull()
+    val current = stack.lastOrNull()?.takeIf(Opds::allowed)
     LaunchedEffect(current, reload) {
         feed = null
         extra.clear()
@@ -380,8 +353,7 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                                     leadingIcon = { Icon(Icons.Filled.Home, null) },
                                     onClick = { menu = false; openCatalog(catalog) },
                                 )
-                                DropdownMenuItem(text = { Text("Изменить адрес…") }, onClick = { menu = false; editDialog = catalog })
-                                DropdownMenuItem(text = { Text("Все каталоги") }, onClick = { menu = false; openCatalog(null) })
+                                DropdownMenuItem(text = { Text("К поиску") }, onClick = { menu = false; openCatalog(null) })
                             }
                         }
                     }
@@ -408,25 +380,19 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                 )
                 if (globalQuery.trim().length >= 2) {
                     Text(
-                        "Поиск по Флибусте: электронные книги из OPDS и аудиокниги с flibusta.su.",
+                        "Поиск по названию и автору на flibusta.is",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
-                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(
-                            onClick = { onOpenBrowser("https://flibusta.su/top/audio/") },
-                            label = { Text("Аудиокниги на сайте Флибусты") },
-                        )
-                    }
                     if (globalSearching) {
                         LinearSearchProgress()
                     }
                     if (globalErrors > 0 && !globalSearching) {
-                        Text("Часть источников Флибусты недоступна: $globalErrors из 2", style = MaterialTheme.typography.bodySmall,
+                        Text("Не удалось получить ответ от flibusta.is. Проверьте подключение.", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
                     }
-                    if (!globalSearching && globalResults.isEmpty()) {
+                    if (!globalSearching && globalErrors == 0 && globalResults.isEmpty()) {
                         Text("Совпадений нет", modifier = Modifier.padding(16.dp))
                     }
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -440,8 +406,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                 CatalogList(
                     catalogs,
                     onOpen = { openCatalog(it) },
-                    onEdit = { editDialog = it },
-                    onOpenWebsite = onOpenBrowser,
                 )
                 return@Column
             }
@@ -489,7 +453,6 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
                     )
                     Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { reload++ }) { Text("Повторить") }
-                        OutlinedButton(onClick = { editDialog = catalog }) { Text("Другой адрес") }
                     }
                 }
                 f != null -> {
@@ -535,62 +498,11 @@ fun CatalogScreen(onOpenBrowser: (String) -> Unit, onOpenBook: (Long) -> Unit) {
             e,
             allowDownload = true,
             onDismiss = { selected = null },
-            onRelated = { url -> selected = null; go(url) },
-            onOpenBrowser = onOpenBrowser,
+            onRelated = { url -> selected = null; if (catalog == null) openCatalog(catalogs.single()); go(url) },
             onOpenBook = { id -> selected = null; onOpenBook(id) },
         )
     }
 
-    if (adding || editDialog != null) {
-        val editing = editDialog
-        var name by remember { mutableStateOf(editing?.name.orEmpty()) }
-        var url by remember { mutableStateOf(editing?.url.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { adding = false; editDialog = null },
-            title = { Text(if (editing == null) "Новый каталог" else "Каталог") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Укажите только OPDS-зеркало Флибусты. Аудио на flibusta.su открывается отдельно как сайт.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text("Источник: Флибуста", style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text("Адрес") })
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val chips = listOf("flibusta.is", "flibusta.site", "flibusta.club")
-                            .map { OpdsCatalog("Флибуста", "https://$it/opds") }
-                        chips.forEach { c ->
-                            AssistChip(onClick = { name = c.name; url = c.url }, label = { Text(c.host.ifBlank { c.name }) })
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = runCatching {
-                        val normalized = Opds.normalizeUrl(url)
-                        val parsed = java.net.URL(normalized)
-                        parsed.host.contains("flibusta", ignoreCase = true) &&
-                            parsed.path.startsWith("/opds")
-                    }.getOrDefault(false),
-                    onClick = {
-                        val c = OpdsCatalog("Флибуста", Opds.normalizeUrl(url))
-                        Opds.saveCatalogs(ctx, listOf(c))
-                        catalogs = listOf(c)
-                        adding = false
-                        editDialog = null
-                        openCatalog(c)
-                        reload++
-                    },
-                ) { Text("Сохранить") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { adding = false; editDialog = null }) { Text("Отмена") }
-                }
-            },
-        )
-    }
 }
 
 @Composable
@@ -602,8 +514,6 @@ private fun LinearSearchProgress() {
 private fun CatalogList(
     catalogs: List<OpdsCatalog>,
     onOpen: (OpdsCatalog) -> Unit,
-    onEdit: (OpdsCatalog) -> Unit,
-    onOpenWebsite: (String) -> Unit,
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
         items(catalogs, key = { it.url }) { c ->
@@ -621,34 +531,8 @@ private fun CatalogList(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = { onEdit(c) }) {
-                    Icon(Icons.Filled.MoreVert, "Изменить зеркало")
-                }
             }
             HorizontalDivider()
-        }
-        item {
-            Text("Аудиокниги на сайте Флибусты",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp))
-            Text(
-                "На flibusta.su есть отдельные аудиокниги с кнопкой скачивания MP3. " +
-                    "Книги с сайта также участвуют в общем поиске; скачивание открывается во встроенном браузере.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            Row(
-                Modifier.fillMaxWidth().clickable {
-                    onOpenWebsite("https://flibusta.su/top/audio/")
-                }.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Открыть аудиокниги Флибусты",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
-            }
         }
     }
 }
@@ -697,10 +581,6 @@ private fun BookRow(e: OpdsEntry, isDownloaded: Boolean, onClick: () -> Unit) {
             Text(e.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (isDownloaded) Text("Скачано", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
-            if (FlibustaSu.page(e) != null) {
-                Text("Флибуста.su · сайт", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary)
-            }
             if (e.downloads.any { (mime, url) ->
                 mime.startsWith("audio/") ||
                     url.substringBefore('?').lowercase().let { path ->
@@ -748,13 +628,11 @@ private fun BookSheet(
     allowDownload: Boolean,
     onDismiss: () -> Unit,
     onRelated: (String) -> Unit,
-    onOpenBrowser: (String) -> Unit,
     onOpenBook: (Long) -> Unit,
 ) {
     val repo = App.instance.repo
     val scope = rememberCoroutineScope()
     val author = e.authors.joinToString(", ")
-    val suPage = FlibustaSu.page(e)
     val books by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val existing = books.firstOrNull {
         CoverFinder.norm(it.title) == CoverFinder.norm(e.title) &&
@@ -806,17 +684,6 @@ private fun BookSheet(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            if (suPage != null) {
-                Text(
-                    "Файл MP3 можно скачать на странице книги. Чтец перехватит доступную ссылку и предложит импортировать файл в библиотеку.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                    onClick = { onDismiss(); onOpenBrowser(suPage) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                ) { Text("Открыть скачивание на flibusta.su") }
-            }
             if (existing != null) {
                 OutlinedButton(onClick = { onOpenBook(existing.id) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Уже в библиотеке: ${BookStatus.label(existing.status)}")
@@ -867,7 +734,7 @@ private fun BookSheet(
                     url.endsWith(".flac")
             }
             val alternative = availableFiles.firstOrNull()
-            if (availableFiles.isEmpty() && suPage == null) {
+            if (availableFiles.isEmpty()) {
                 Text(
                     "Каталог не предоставляет прямых файлов для этой записи.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1003,7 +870,7 @@ private fun BookSheet(
 }
 
 private fun download(url: String): ByteArray? = runCatching {
-    Http.client.newCall(Request.Builder().url(url).header("User-Agent", "Chtets/1.0").build()).execute().use { r ->
+    Opds.client.newCall(Request.Builder().url(url).header("User-Agent", "Chtets/1.0").build()).execute().use { r ->
         if (r.isSuccessful) r.body?.bytes()?.takeIf { it.size > 1000 } else null
     }
 }.getOrNull()
