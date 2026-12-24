@@ -117,8 +117,8 @@ fun ImporterHost(importer: Importer, onOpenBook: (Long) -> Unit, onOpenBrowser: 
                 modifier = Modifier.clickable { importer.sheet = false; importer.manual = "" },
             )
             ListItem(
-                headlineContent = { Text("Скачать из магазина") },
-                supportingContent = { Text("Встроенный браузер: входите на сайт, нажимаете «Скачать» — книга в Чтеце") },
+                headlineContent = { Text("Открыть браузер") },
+                supportingContent = { Text("Флибуста, Литрес, Author.Today и другие сайты") },
                 leadingContent = { Icon(Icons.Filled.Public, null) },
                 modifier = Modifier.clickable { importer.sheet = false; onOpenBrowser(null) },
             )

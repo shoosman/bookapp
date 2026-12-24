@@ -2,6 +2,9 @@ package com.shoosman.bookapp.ui.browser
 
 import com.shoosman.bookapp.ErrorText
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.URLUtil
@@ -23,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -58,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.shoosman.bookapp.App
 import com.shoosman.bookapp.CrashLog
 import com.shoosman.bookapp.data.Downloader
+import com.shoosman.bookapp.data.Opds
 import com.shoosman.bookapp.data.ImportProgress
 import com.shoosman.bookapp.ui.common.ErrorDialog
 import com.shoosman.bookapp.ui.common.NoticeDialog
@@ -69,6 +75,7 @@ import kotlinx.coroutines.withContext
 private class PendingDownload(val url: String, val userAgent: String, val disposition: String?, val mime: String?, val size: Long, val name: String, val referer: String?)
 
 private val quickLinks = listOf(
+    "Флибуста" to Opds.WEBSITE,
     "Литрес" to "https://www.litres.ru/",
     "Яндекс Книги" to "https://books.yandex.ru/",
     "Author.Today" to "https://author.today/",
@@ -84,9 +91,14 @@ private val quickLinks = listOf(
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> Unit) {
+fun BrowserScreen(
+    startUrl: String?,
+    onBack: () -> Unit,
+    onOpenBook: (Long) -> Unit,
+    onOpds: (() -> Unit)? = null,
+    history: Bundle? = null,
+) {
     val ctx = LocalContext.current
-    val repo = App.instance.repo
     val snackbar = remember { SnackbarHostState() }
 
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -110,6 +122,7 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
     }
 
     fun startDownload(d: PendingDownload, attachTo: Long?) {
+        val repo = App.instance.repo
         pending = null
         choosingBook = false
         progress = ImportProgress("Скачиваю «${d.name}»", null)
@@ -134,16 +147,24 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
         }
     }
 
-    BackHandler {
+    fun navigateBack() {
         val w = webView
         if (!showStart && w != null && w.canGoBack()) w.goBack() else onBack()
     }
+
+    BackHandler { navigateBack() }
 
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.Close, "Закрыть браузер") } },
+                    navigationIcon = {
+                        if (onOpds != null && canGoBack) {
+                            IconButton(onClick = ::navigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+                        } else {
+                            IconButton(onClick = onBack) { Icon(Icons.Filled.Close, "Закрыть браузер") }
+                        }
+                    },
                     title = {
                         TextField(
                             value = address,
@@ -161,6 +182,16 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
                     },
                     actions = {
                         IconButton(onClick = { webView?.reload() }) { Icon(Icons.Filled.Refresh, "Обновить") }
+                        if (onOpds != null) {
+                            IconButton(onClick = {
+                                val uri = Uri.parse(pageUrl)
+                                if (uri.scheme in setOf("https", "http")) {
+                                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                        .onFailure { error = "Не удалось открыть браузер на телефоне." to null }
+                                }
+                            }) { Icon(Icons.Filled.OpenInBrowser, "Открыть в браузере телефона") }
+                            TextButton(onClick = onOpds) { Text("OPDS") }
+                        }
                     },
                 )
                 if (loading in 1..99) {
@@ -201,7 +232,14 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
                             val name = URLUtil.guessFileName(url, contentDisposition, mimetype)
                             pending = PendingDownload(url, userAgent, contentDisposition, mimetype, contentLength, name, pageUrl)
                         }
-                        if (!startUrl.isNullOrBlank()) loadUrl(startUrl)
+                        val restored = history?.takeUnless { it.isEmpty }?.let { restoreState(it) }
+                        if (restored != null) {
+                            pageUrl = restored.currentItem?.url ?: startUrl.orEmpty()
+                            address = pageUrl
+                            canGoBack = this.canGoBack()
+                        } else if (!startUrl.isNullOrBlank()) {
+                            loadUrl(startUrl)
+                        }
                         webView = this
                     }
                 },
@@ -211,7 +249,7 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
                 LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp)) {
                     item {
                         Text(
-                            "Войдите в магазин, где покупаете книги, — вход запомнится. Потом нажмите на сайте «Скачать» (FB2, EPUB или MP3), и файл сразу попадёт в Чтец.",
+                            "Выберите сайт или введите адрес. Нажмите «Скачать» на странице книги, чтобы добавить файл в Чтец.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -257,7 +295,7 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
 
     if (choosingBook) {
         val d = pending
-        val books by repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+        val books by App.instance.repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
         AlertDialog(
             onDismissRequest = { choosingBook = false },
             title = { Text("К какой книге?") },
@@ -283,7 +321,14 @@ fun BrowserScreen(startUrl: String?, onBack: () -> Unit, onOpenBook: (Long) -> U
     DisposableEffect(Unit) {
         onDispose {
             CookieManager.getInstance().flush()
-            webView?.destroy()
+            webView?.let { view ->
+                if (history != null) {
+                    history.clear()
+                    view.saveState(history)
+                }
+                view.stopLoading()
+                view.destroy()
+            }
         }
     }
 }

@@ -4,9 +4,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.shoosman.bookapp.net.Http
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -44,7 +50,8 @@ data class OpdsFeed(val title: String, val entries: List<OpdsEntry>, val nextUrl
 /** Каталог flibusta.is и заявленные в нём файлы. */
 object Opds {
     const val DEFAULT_HOST = "flibusta.is"
-    val presets = listOf(OpdsCatalog("Флибуста", "https://$DEFAULT_HOST/opds"))
+    const val WEBSITE = "https://$DEFAULT_HOST/"
+    val presets = listOf(OpdsCatalog("Флибуста", WEBSITE + "opds"))
 
     fun allowed(url: String): Boolean {
         val u = url.toHttpUrlOrNull() ?: return false
@@ -85,100 +92,124 @@ object Opds {
             .replace(Regex("""\{[^}]+\?\}"""), "")
     }
 
-    /**
-     * Ищем по названию и автору. В Flibusta поиск автора выдаёт навигационные
-     * записи, поэтому заходим в подходящие записи и забираем реальные книги.
-     */
-    suspend fun searchBooks(c: OpdsCatalog, query: String): List<OpdsEntry> = supervisorScope {
-        val t = searchTemplate(c)
-        val q = query.trim()
-        if (q.isEmpty()) return@supervisorScope emptyList()
-        val parts = q.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val reverse = parts.reversed().joinToString(" ")
-        val urls = when {
-            c.isFlibustaLike -> listOf(searchUrl(t, q)) +
-                listOf(q, reverse).distinct().map { searchUrl(t, it, authors = true) }
-            else -> listOf(searchUrl(t, q))
-        }.distinct()
+    /** Первые найденные книги можно открыть, пока догружаются авторы. */
+    suspend fun searchBooks(
+        c: OpdsCatalog, query: String,
+        onResults: (List<OpdsEntry>) -> Unit = {},
+    ): List<OpdsEntry> = search(c, query, { load(it) }, onResults)
 
-        val successes = java.util.concurrent.atomic.AtomicInteger(0)
-        val results = urls.map { url ->
-            async(Dispatchers.IO) {
-                try {
-                    val firstPage = load(url)
-                    successes.incrementAndGet()
-                    val entries = firstPage.entries.toMutableList()
-                    // Флибуста иногда отдаёт результаты поиска частями.
-                    firstPage.nextUrl?.takeIf { it != url }?.let { next ->
-                        try {
-                            entries.addAll(load(next).entries)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // Первая страница полезнее, чем пустая выдача.
-                        }
-                    }
-                    if (!c.isFlibustaLike || !url.contains("searchType=authors")) {
-                        entries.filter { it.isBook }
-                    } else {
-                        val matches = entries.filter { entry ->
-                            !entry.isBook && entry.navUrl != null && BookSearch.matches(q, entry.title)
-                        }.take(4)
-                        val direct = entries.filter { it.isBook }
-                        direct + matches.flatMap { entry ->
-                            try {
-                                val authorsPage = load(entry.navUrl!!).entries
-                                authorsPage.filter { it.isBook }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                emptyList()
-                            }
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-        }.awaitAll().flatten()
-        if (successes.get() == 0) {
-            error("Не удалось получить результаты поиска Флибусты. Проверьте доступ к flibusta.is.")
-        }
-        // Несколько представлений одного произведения могут содержать разные
-        // форматы. Не теряем MP3, если у FB2 и аудио одинаковый ID.
+    internal suspend fun search(
+        c: OpdsCatalog,
+        query: String,
+        read: suspend (String) -> OpdsFeed,
+        onResults: (List<OpdsEntry>) -> Unit,
+    ): List<OpdsEntry> {
+        val template = searchTemplate(c)
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val reverse = q.split(Regex("\\s+")).reversed().joinToString(" ")
         val merged = LinkedHashMap<String, OpdsEntry>()
-        for (book in results) {
-            val key = book.id.ifBlank { book.title + "|" + book.authors.joinToString() }
-            val prev = merged[key]
-            merged[key] = if (prev == null) book else prev.copy(
-                downloads = (prev.downloads + book.downloads).distinctBy { it.second },
-                genres = (prev.genres + book.genres).distinct(),
-                related = (prev.related + book.related).distinct(),
-                coverUrl = prev.coverUrl ?: book.coverUrl,
-            )
+        var answered = false
+        val pages = channelFlow<List<OpdsEntry>> {
+            val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+            suspend fun request(url: String): OpdsFeed? {
+                if (!allowed(url) || !seen.add(url)) return null
+                val page = try {
+                    read(url)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return null
+                }
+                send(page.entries.filter { it.isBook })
+                return page
+            }
+            suspend fun lookup(url: String, authors: Boolean) {
+                val first = request(url) ?: return
+                var remaining = 4
+                fun loadAuthors(page: OpdsFeed) {
+                    if (!authors) return
+                    for (entry in page.entries) {
+                        if (remaining == 0) break
+                        val link = entry.navUrl ?: continue
+                        if (!entry.isBook && BookSearch.matches(q, entry.title)) {
+                            remaining--
+                            launch { request(link) }
+                        }
+                    }
+                }
+                loadAuthors(first)
+                first.nextUrl?.let { request(it) }?.let { loadAuthors(it) }
+            }
+            launch { lookup(searchUrl(template, q), false) }
+            for (name in listOf(q, reverse).distinct()) {
+                launch { lookup(searchUrl(template, name, authors = true), true) }
+            }
         }
-        merged.values.toList()
+        // Один общий срок на поиск, включая все дополнительные страницы.
+        withTimeoutOrNull(12_000L) {
+            pages.collect { books ->
+                answered = true
+                if (books.isEmpty()) return@collect
+                for (book in books) {
+                    val key = book.id.ifBlank { book.title + "|" + book.authors.joinToString() }
+                    val prev = merged[key]
+                    merged[key] = if (prev == null) book else prev.copy(
+                        downloads = (prev.downloads + book.downloads).distinctBy { it.second },
+                        genres = (prev.genres + book.genres).distinct(),
+                        related = (prev.related + book.related).distinct(),
+                        coverUrl = prev.coverUrl ?: book.coverUrl,
+                        summary = prev.summary.ifBlank { book.summary },
+                    )
+                }
+                onResults(merged.values.toList())
+            }
+        }
+        if (!answered) error("Флибуста не ответила. Проверьте доступ к flibusta.is.")
+        return merged.values.toList()
     }
 
-    private fun fetch(url: String): String {
+    private suspend fun fetch(url: String): String = suspendCancellableCoroutine { continuation ->
         val req = Request.Builder().url(url)
             .header("User-Agent", "Chtets/1.0 (OPDS)")
             .header("Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.5")
             .build()
-        return client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) error("Каталог ответил ${r.code}. Проверьте доступ к flibusta.is.")
-            r.body?.string().orEmpty()
-        }
+        val call = client.newCall(req)
+        // Таймаут только для ленты. Большие файлы книг скачиваются как раньше.
+        call.timeout().timeout(12, TimeUnit.SECONDS)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                continuation.resumeWith(runCatching {
+                    response.use { r ->
+                        if (!r.isSuccessful) error("Каталог ответил ${r.code}. Проверьте доступ к flibusta.is.")
+                        r.body?.string().orEmpty()
+                    }
+                })
+            }
+        })
+    }
+
+    private val recent = object : LinkedHashMap<String, Pair<Long, OpdsFeed>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, OpdsFeed>>) = size > 12
     }
 
     suspend fun load(url: String, forceRefresh: Boolean = false): OpdsFeed = withContext(Dispatchers.IO) {
+        require(allowed(url))
+        val cached = synchronized(recent) { recent[url] }
+        if (!forceRefresh && cached != null && System.nanoTime() - cached.first < 60_000_000_000L)
+            return@withContext cached.second
         val xml = fetch(url)
         if (!xml.trimStart().startsWith("<?xml") && !xml.contains("<feed")) {
             error("По этому адресу нет каталога OPDS. Проверьте доступ к flibusta.is.")
         }
-        parse(xml, url)
+        val page = parse(xml, url)
+        synchronized(recent) { recent[url] = System.nanoTime() to page }
+        page
     }
 
     fun parse(xml: String, base: String): OpdsFeed {

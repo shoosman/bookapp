@@ -94,8 +94,8 @@ import com.shoosman.bookapp.data.OpdsEntry
 import com.shoosman.bookapp.data.OpdsFeed
 import com.shoosman.bookapp.data.SeriesGuess
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -109,14 +109,17 @@ import java.net.URLEncoder
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CatalogScreen(onOpenBook: (Long) -> Unit) {
+fun CatalogScreen(onOpenBook: (Long) -> Unit, onWebsite: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val localBooks by App.instance.repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
-    fun downloaded(entry: OpdsEntry): Boolean = localBooks.any { book ->
-        (book.hasText || book.hasAudio) &&
-            CoverFinder.norm(book.title) == CoverFinder.norm(entry.title) &&
-            entry.authors.any { author -> authorKey(book.author) == authorKey(author) }
+    val downloadedKeys = remember(localBooks) {
+        localBooks.asSequence().filter { it.hasText || it.hasAudio }
+            .map { CoverFinder.norm(it.title) to authorKey(it.author) }.toHashSet()
+    }
+    fun downloaded(entry: OpdsEntry): Boolean {
+        val title = CoverFinder.norm(entry.title)
+        return entry.authors.any { (title to authorKey(it)) in downloadedKeys }
     }
     val catalogs = Opds.presets
     // На главном экране каталога — один поиск по Флибусте.
@@ -139,6 +142,7 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var byAuthor by rememberSaveable { mutableStateOf(false) }
     var localSearchResults by remember { mutableStateOf<List<OpdsEntry>?>(null) }
+    var localJob by remember { mutableStateOf<Job?>(null) }
     var localSearchBusy by remember { mutableStateOf(false) }
     var localSearchError by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -165,9 +169,9 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
         globalSearching = false
         globalErrors = 0
         if (catalogUrl.isNotEmpty() || q.length < 2) return@LaunchedEffect
-        delay(400)
         globalSearching = true
         try {
+            delay(300)
             val unique = LinkedHashMap<String, OpdsEntry>()
             val normalized = CoverFinder.norm(q)
             fun publish(results: List<OpdsEntry>) {
@@ -197,24 +201,33 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                     }
                 }
             }
-            publish(Opds.searchBooks(catalogs.single(), q))
+            Opds.searchBooks(catalogs.single(), q) { books ->
+                if (q == globalQuery.trim() && catalogUrl.isEmpty()) publish(books)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             globalErrors++
         } finally {
-            globalSearching = false
+            if (isActive) globalSearching = false
         }
     }
 
+    fun cancelSearch() {
+        localJob?.cancel()
+        localJob = null
+        localSearchBusy = false
+        localSearchResults = null
+        localSearchError = null
+    }
+
     fun openCatalog(c: OpdsCatalog?) {
+        cancelSearch()
         catalogUrl = c?.url.orEmpty()
         stack.clear()
         if (c != null) stack.add(c.url)
         searching = false
         query = ""
-        localSearchResults = null
-        localSearchError = null
     }
 
     val current = stack.lastOrNull()?.takeIf(Opds::allowed)
@@ -225,13 +238,18 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
         error = null
         if (current == null) return@LaunchedEffect
         loading = true
-        runCatching { Opds.load(current, forceRefresh = reload > 0) }
-            .onSuccess { feed = it; next = it.nextUrl }
-            .onFailure {
-                CrashLog.note("Каталог: ${it.javaClass.simpleName} ${it.message}")
-                error = ErrorText.ru(it, "Каталог не открылся")
-            }
-        loading = false
+        try {
+            val result = Opds.load(current, forceRefresh = reload > 0)
+            feed = result
+            next = result.nextUrl
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CrashLog.note("Каталог: ${e.javaClass.simpleName} ${e.message}")
+            error = ErrorText.ru(e, "Каталог не открылся")
+        } finally {
+            if (isActive) loading = false
+        }
     }
     LaunchedEffect(catalogUrl) {
         template = catalog?.let { runCatching { Opds.searchTemplate(it) }.getOrNull() }
@@ -279,24 +297,29 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                     if (searching && catalog != null) {
                         TextField(
                             value = query,
-                            onValueChange = { query = it; localSearchResults = null; localSearchError = null },
+                            onValueChange = { cancelSearch(); query = it },
                             placeholder = { Text(if (byAuthor) "Автор" else "Название или автор") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = {
                                 if (query.isNotBlank()) {
+                                    cancelSearch()
                                     if (byAuthor && catalog.isFlibustaLike && template != null) {
                                         localSearchResults = null
                                         go(Opds.searchUrl(template!!, query, authors = true))
                                     } else {
                                         val submittedQuery = query
                                         val submittedCatalog = catalog
-                                        scope.launch {
+                                        localJob = scope.launch {
                                             localSearchBusy = true
                                             localSearchResults = null
                                             localSearchError = null
                                             try {
-                                                val matches = Opds.searchBooks(submittedCatalog, submittedQuery)
+                                                val matches = Opds.searchBooks(submittedCatalog, submittedQuery) { partial ->
+                                                    if (query == submittedQuery && catalogUrl == submittedCatalog.url) {
+                                                        localSearchResults = partial
+                                                    }
+                                                }
                                                 if (query == submittedQuery && catalogUrl == submittedCatalog.url) {
                                                     localSearchResults = matches
                                                 }
@@ -307,7 +330,7 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                                                     localSearchError = ErrorText.ru(e, "Поиск не удался")
                                                 }
                                             } finally {
-                                                localSearchBusy = false
+                                                if (isActive) localSearchBusy = false
                                             }
                                         }
                                     }
@@ -322,7 +345,7 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                     } else {
                         Text(
                             when {
-                                catalog == null -> "Флибуста"
+                                catalog == null -> "Флибуста · OPDS"
                                 stack.size > 1 -> feed?.title ?: catalog.name
                                 else -> catalog.name
                             },
@@ -331,9 +354,11 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                     }
                 },
                 actions = {
+                    TextButton(onClick = onWebsite) { Text("Сайт") }
                     if (catalog != null) {
                         if (template != null) {
                             if (searching) IconButton(onClick = {
+                                cancelSearch()
                                 if (query.isNotEmpty()) {
                                     query = ""
                                     localSearchResults = null
@@ -397,7 +422,7 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                         Text("Совпадений нет", modifier = Modifier.padding(16.dp))
                     }
                     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                        items(globalResults, key = { it.id + "|" + it.title }) { book ->
+                        items(globalResults, key = { it.id + "|" + it.title + "|" + it.authors.firstOrNull() }) { book ->
                             BookRow(book, downloaded(book)) { selected = book }
                             HorizontalDivider()
                         }
@@ -412,13 +437,13 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
             }
             if (searching && catalog.isFlibustaLike) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !byAuthor, onClick = { byAuthor = false }, label = { Text("Книги") })
-                    FilterChip(selected = byAuthor, onClick = { byAuthor = true }, label = { Text("Авторы") })
+                    FilterChip(selected = !byAuthor, onClick = { cancelSearch(); byAuthor = false }, label = { Text("Книги") })
+                    FilterChip(selected = byAuthor, onClick = { cancelSearch(); byAuthor = true }, label = { Text("Авторы") })
                 }
             }
             val f = feed
             when {
-                localSearchBusy -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                localSearchBusy && localSearchResults == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
                 localSearchError != null -> Box(
@@ -426,13 +451,14 @@ fun CatalogScreen(onOpenBook: (Long) -> Unit) {
                 ) { Text(localSearchError!!, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 localSearchResults != null -> {
                     val results = localSearchResults.orEmpty()
+                    if (localSearchBusy) LinearSearchProgress()
                     if (results.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("Совпадений нет", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
                         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
-                            items(results, key = { it.id + "|" + it.title }) { e ->
+                            items(results, key = { it.id + "|" + it.title + "|" + it.authors.firstOrNull() }) { e ->
                                 BookRow(e, downloaded(e)) { selected = e }
                                 HorizontalDivider()
                             }

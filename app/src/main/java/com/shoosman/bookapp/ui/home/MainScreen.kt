@@ -1,5 +1,8 @@
 package com.shoosman.bookapp.ui.home
 
+import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -8,6 +11,8 @@ import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Settings
+import com.shoosman.bookapp.data.Opds
+import com.shoosman.bookapp.ui.browser.BrowserScreen
 import com.shoosman.bookapp.ui.catalog.CatalogScreen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -20,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -42,6 +48,10 @@ fun MainScreen(
 ) {
     val books by App.instance.repo.dao.observeAll().collectAsStateWithLifecycle(initialValue = null)
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var previousTab by rememberSaveable { mutableIntStateOf(0) }
+    var opds by rememberSaveable { mutableStateOf(false) }
+    // История сайта живёт в памяти экрана. Не кладём WebView в сохранённое состояние Activity.
+    val webHistory = remember { Bundle() }
     var shelf by rememberSaveable { mutableIntStateOf(SHELF_ALL) }
     val importer = remember { Importer() }
 
@@ -88,7 +98,11 @@ fun MainScreen(
                     NavigationBarItem(
                         colors = navColors,
                         selected = tab == 2,
-                        onClick = { tab = 2 },
+                        onClick = {
+                            if (tab != 2) previousTab = tab
+                            opds = false
+                            tab = 2
+                        },
                         icon = { Icon(Icons.Outlined.Explore, null) },
                         label = { Text("Каталог") },
                     )
@@ -122,7 +136,20 @@ fun MainScreen(
                     importer = importer,
                     onOpenBook = onOpenBook,
                 )
-                2 -> CatalogScreen(onOpenBook = onOpenBook)
+                2 -> Box(Modifier.consumeWindowInsets(padding)) {
+                    if (opds) {
+                        BackHandler { opds = false }
+                        CatalogScreen(onOpenBook = onOpenBook, onWebsite = { opds = false })
+                    } else {
+                        BrowserScreen(
+                            startUrl = Opds.WEBSITE,
+                            onBack = { tab = previousTab },
+                            onOpenBook = onOpenBook,
+                            onOpds = { opds = true },
+                            history = webHistory,
+                        )
+                    }
+                }
                 else -> SettingsScreen(settings = settings, onBack = null)
             }
         }
