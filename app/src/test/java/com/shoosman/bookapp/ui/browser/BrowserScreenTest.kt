@@ -16,7 +16,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [34], application = android.app.Application::class)
 class BrowserScreenTest {
     @Test fun catalogOpensWebViewDirectly() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()

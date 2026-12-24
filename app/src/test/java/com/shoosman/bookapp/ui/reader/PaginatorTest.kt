@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "ru-rRU", manifest = Config.NONE)
+@Config(sdk = [34], qualifiers = "ru-rRU", application = android.app.Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PaginatorTest {
     private val book = run {
